@@ -1,6 +1,6 @@
 [package]
 name = "azurlane-tauri"
-version = "0.1.0"
+version = "0.1.1"
 description = "Azur Lane Dock (Tauri port of azurlanedockGLM Flutter app)"
 authors = ["azurlane-tauri"]
 edition = "2021"
