@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Azur Lane Dock</title>
+    <script src="./live2dcubismcore.min.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <!-- ===== Dock view ===== -->
+      <section id="dock-view" class="view">
+        <header class="topbar">
+          <button id="dock-title" class="dock-title" title="Secretary mode">DOCK</button>
+          <input id="search" class="search" type="text" placeholder="SEARCH DATABASE..." />
+          <button id="sort-btn" class="icon-btn" title="Cycle sort">⇅</button>
+          <select id="faction-filter" class="filter-select" title="Faction"></select>
+          <select id="rarity-filter" class="filter-select" title="Rarity">
+            <option value="All">All rarities</option>
+            <option value="Common">Common</option>
+            <option value="Rare">Rare</option>
+            <option value="Elite">Elite</option>
+            <option value="Super Rare">Super Rare</option>
+            <option value="Ultra Rare">Ultra Rare</option>
+            <option value="Unknown">Unknown</option>
+          </select>
+          <button id="fav-btn" class="icon-btn" title="Favorites only">♡</button>
+          <button id="settings-btn" class="icon-btn" title="Settings">⚙</button>
+        </header>
+        <div id="dock-status" class="status-line"></div>
+        <main id="grid" class="grid"></main>
+        <div id="grid-sentinel"></div>
+        <div id="dock-loading" class="center-msg">Loading ship data…</div>
+      </section>
+
+      <!-- ===== Ship detail view ===== -->
+      <section id="detail-view" class="view hidden">
+        <img id="detail-bg" class="page-bg" alt="" />
+        <header class="topbar">
+          <button id="detail-back" class="back-btn">‹</button>
+          <div id="detail-title" class="detail-title"></div>
+          <div class="spacer"></div>
+          <button id="detail-fav" class="icon-btn" title="Favorite">♡</button>
+        </header>
+        <div class="detail-body">
+          <div class="detail-left">
+            <img id="detail-painting" alt="" />
+            <div id="detail-meta" class="meta-row"></div>
+            <div class="detail-actions">
+              <button id="download-btn" class="action-btn primary">DOWNLOAD SHIP DATA</button>
+              <button id="delete-btn" class="action-btn danger hidden">DELETE DATA</button>
+              <button id="inspect-btn" class="action-btn">INSPECT</button>
+              <button id="inspect-l2d-btn" class="action-btn accent hidden">▶ LIVE2D</button>
+            </div>
+            <div id="download-status" class="download-status"></div>
+          </div>
+          <div class="detail-right">
+            <h3>SKINS</h3>
+            <div id="skin-list" class="skin-list"></div>
+            <h3>VOICELINES</h3>
+            <div id="voiceline-list" class="voiceline-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Live2D viewer ===== -->
+      <section id="viewer-view" class="view hidden">
+        <img id="viewer-bg" class="viewer-bg" alt="" />
+        <div id="pixi-container" class="pixi-container"></div>
+        <header class="viewer-top">
+          <button id="viewer-back" class="back-btn">‹</button>
+          <div id="viewer-title" class="viewer-title"></div>
+        </header>
+        <div id="viewer-subtitle" class="subtitle hidden"></div>
+        <button id="motion-toggle" class="motion-toggle hidden" aria-label="Show motions">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 6 9 12 15 18"/></svg>
+        </button>
+        <div id="motion-panel" class="motion-panel hidden"></div>
+        <div id="viewer-loading" class="center-msg">Loading Live2D…</div>
+      </section>
+
+      <!-- ===== Inspect (full-screen painting) view ===== -->
+      <section id="inspect-view" class="view hidden">
+        <img id="inspect-bg" class="page-bg" alt="" />
+        <img id="inspect-img" class="inspect-img" alt="" draggable="false" />
+        <header class="viewer-top">
+          <button id="inspect-back" class="back-btn">‹</button>
+          <div id="inspect-title" class="viewer-title"></div>
+          <div class="spacer"></div>
+          <button id="inspect-view-l2d-btn" class="action-btn accent hidden">▶ LIVE2D</button>
+        </header>
+      </section>
+
+      <!-- ===== Secretary view ===== -->
+      <section id="secretary-view" class="view hidden">
+        <img id="secretary-bg" class="viewer-bg" alt="" />
+        <img id="secretary-painting" class="secretary-painting" alt="" />
+        <header class="viewer-top">
+          <button id="secretary-back" class="back-btn">‹</button>
+          <div id="secretary-name" class="viewer-title"></div>
+          <div class="spacer"></div>
+          <button id="secretary-edit" class="icon-btn">✎</button>
+        </header>
+        <button id="secretary-prev" class="sec-nav left">‹</button>
+        <button id="secretary-next" class="sec-nav right">›</button>
+        <div id="secretary-dots" class="sec-dots"></div>
+        <div id="secretary-subtitle" class="subtitle hidden"></div>
+        <div id="slot-picker" class="slot-picker hidden">
+          <input id="slot-search" class="search" type="text" placeholder="Search ships…" />
+          <div id="slot-grid" class="slot-grid"></div>
+        </div>
+      </section>
+
+      <!-- ===== Settings modal ===== -->
+      <div id="settings-modal" class="modal hidden">
+        <div class="modal-card">
+          <h2>SETTINGS</h2>
+          <label class="setting-row">
+            <span>Voice volume</span>
+            <input id="volume" type="range" min="0" max="1" step="0.05" />
+          </label>
+          <div class="setting-row btns">
+            <button id="export-btn" class="action-btn">EXPORT BACKUP</button>
+            <button id="import-btn" class="action-btn">IMPORT BACKUP</button>
+          </div>
+          <h3 class="settings-sub">STORAGE FOLDER (downloads)</h3>
+          <div class="setting-row">
+            <input id="storage-path" class="search" type="text" readonly />
+            <button id="storage-browse" class="action-btn">BROWSE…</button>
+          </div>
+          <label class="setting-row">
+            <span>Move existing downloads to the new folder</span>
+            <input id="storage-move" type="checkbox" checked />
+          </label>
+          <div class="setting-row btns">
+            <button id="storage-apply" class="action-btn primary">APPLY FOLDER</button>
+          </div>
+          <div id="storage-status" class="download-status"></div>
+          <h3 class="settings-sub">DOCK CARD SIZE</h3>
+          <label class="setting-row">
+            <span>Card size mode</span>
+            <select id="card-mode" class="filter-select">
+              <option value="fixed">Fixed (default)</option>
+              <option value="responsive">Responsive (fill width)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          <label class="setting-row">
+            <span>Card width (px)</span>
+            <input id="card-w" class="num-input" type="number" min="90" max="420" step="1" />
+          </label>
+          <label class="setting-row">
+            <span>Card height (px)</span>
+            <input id="card-h" class="num-input" type="number" min="110" max="560" step="1" />
+          </label>
+          <div id="card-mode-hint" class="download-status"></div>
+          <div id="backup-status" class="download-status"></div>
+          <button id="settings-close" class="action-btn">CLOSE</button>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+      <audio id="voice-audio" preload="auto"></audio>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
