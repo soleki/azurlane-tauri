@@ -73,6 +73,9 @@ function toast(msg, ms = 3500) {
 }
 
 function showView(name) {
+  // Any page switch stops voice audio and clears subtitles.
+  try { audioEl.pause(); } catch {}
+  document.querySelectorAll(".subtitle").forEach((el) => el.classList.add("hidden"));
   for (const v of ["dock", "detail", "viewer", "secretary", "inspect"]) {
     $("" + v + "-view").classList.toggle("hidden", v !== name);
   }
@@ -91,13 +94,30 @@ function localUrl(rel) {
 }
 
 function setImgWithFallback(img, localRel, remoteUrl) {
+  // Clear first: a reused <img> otherwise keeps showing the PREVIOUS
+  // ship's/skin's bitmap until the new (possibly remote) image loads,
+  // which flashes the wrong ship during page/flight animations.
+  img.removeAttribute("src");
   const local = localRel ? localUrl(localRel) : null;
   if (local) {
-    img.onerror = () => { img.onerror = null; img.src = remoteUrl; };
+    img.onerror = () => { img.onerror = null; chainImage(img, remoteUrl); };
     img.src = local;
   } else {
-    img.src = remoteUrl;
+    chainImage(img, remoteUrl);
   }
+}
+
+// Load an image trying each URL in order (e.g. GitHub mirror -> R2 mirror
+// -> Fernando) so card art keeps working even if one host is down.
+function chainImage(img, urls) {
+  const list = (Array.isArray(urls) ? urls : [urls]).filter(Boolean);
+  let i = 0;
+  const tryNext = () => {
+    if (i >= list.length) return;
+    img.onerror = () => { img.onerror = null; i++; tryNext(); };
+    img.src = list[i];
+  };
+  tryNext();
 }
 
 function hexA(hex, a) {
@@ -144,6 +164,16 @@ function skinUrl(skin, field, fallbackFile) {
   return `${FERNANDO}/images/skin/${skin.id}/${fallbackFile}`;
 }
 
+// Cloudflare R2 public base URL for the card-image mirror (backup host
+// if GitHub is ever down). Fill in after uploading with upload_r2.py.
+const CARD_R2_BASE = "";
+
+// Fernando's reconstruction for Bache's default skin lost the head/face
+// layer (painting.png is cropped at the neck); use the full artwork.
+const PAINTING_URL_OVERRIDES = {
+  "101350": "https://als.mrlar.dev/full/beiqi.webp",
+};
+
 function parseShips(skinList, metaMap) {
   const result = [];
   for (const group of skinList) {
@@ -153,8 +183,14 @@ function parseShips(skinList, metaMap) {
     const skins = skinsRaw.filter(Boolean).map((s) => ({
       id: String(s.id ?? "0"),
       name: s.name ?? "Unknown",
-      shipyardUrl: skinUrl(s, "shipyard", "shipyard.png"),
-      paintingUrl: skinUrl(s, "painting", "painting.png"),
+      // Dock card images: our GitHub mirror first, then the Cloudflare
+      // R2 mirror, then Fernando's originals (see chainImage).
+      shipyardUrls: [
+        `https://raw.githubusercontent.com/soleki/azurlane-card-images/main/images/skin/${s.id}/shipyard.png`,
+        CARD_R2_BASE ? `${CARD_R2_BASE}/images/skin/${s.id}/shipyard.png` : null,
+        `${FERNANDO}/images/skin/${s.id}/shipyard.png`,
+      ].filter(Boolean),
+      paintingUrl: PAINTING_URL_OVERRIDES[String(s.id)] || skinUrl(s, "painting", "painting.png"),
       iconUrl: `${FERNANDO}/images/skin/${s.id}/icon.png`,
     }));
     const meta = metaMap.get(defaultSkin.name) || { nationality: parseInt(group.nationality ?? 0, 10) || 0, rarity: 0, type: "1" };
@@ -234,28 +270,35 @@ function applyCardMode() {
       ? "Cards stretch to fill the window width (7 per row)."
       : mode === "custom"
         ? `Cards fixed at ${w}×${h}px — wider windows fit more per row.`
-        : "Cards fixed at 170×212px — wider windows fit more per row.";
+        : `Cards fixed at ${w}×${h}px — same size at any window width, wider windows fit more per row.`;
   }
   fitCardColumns();
 }
 
-// In fixed/custom modes, adjust the card width slightly so each row fills
-// the grid width exactly — no blank strip on the right at any window size,
-// while wider windows simply fit more columns of (near-)target-size cards.
+// In fixed/custom modes: column count comes from the target card size,
+// then cards stretch to fill the row exactly (uniform 8px CSS gap, no
+// right blank strip) with height following the target aspect. The small
+// default window is sized so its fill width is exactly the target size;
+// fullscreen fills edge-to-edge at a slightly larger card size.
 function fitCardColumns() {
   const grid = $("grid");
   if (!grid) return;
   const mode = store.get("dock_card_mode", "fixed");
+  grid.style.columnGap = "";
+  grid.style.rowGap = "";
   if (mode === "responsive") return;
   const targetW = Math.min(420, Math.max(90, parseInt(store.get("dock_card_w", 170), 10) || 170));
   const targetH = Math.min(560, Math.max(110, parseInt(store.get("dock_card_h", 212), 10) || 212));
   const avail = grid.clientWidth - 16; // grid padding 8px each side
-  if (avail <= 0) return;
-  const gap = 5;
+  if (avail <= 0) {
+    grid.style.setProperty("--card-w", `${targetW}px`);
+    grid.style.setProperty("--card-h", `${targetH}px`);
+    return;
+  }
+  const gap = 8;
   const cols = Math.max(1, Math.floor((avail + gap) / (targetW + gap)));
-  // Floor to whole pixels so the row never overflows by a sub-pixel and wraps early.
   const actualW = Math.floor((avail - (cols - 1) * gap) / cols);
-  const actualH = actualW * (targetH / targetW);
+  const actualH = Math.round(actualW * (targetH / targetW));
   grid.style.setProperty("--card-w", `${actualW}px`);
   grid.style.setProperty("--card-h", `${actualH}px`);
 }
@@ -282,6 +325,7 @@ function applyFilters() {
   visibleCount = 0;
   $("grid").innerHTML = "";
   appendBatch();
+  ensureFillViewport();
   $("dock-status").textContent = `${filteredShips.length} ships · ${downloadedShips.size} downloaded`;
 }
 
@@ -292,11 +336,26 @@ function appendBatch() {
   for (const ship of slice) grid.appendChild(buildCard(ship));
 }
 
+// When the first batches already fill (or underfill) a tall/wide viewport,
+// no scroll event ever fires to load more — keep appending until the
+// content actually overflows the grid by a margin.
+function ensureFillViewport() {
+  const grid = $("grid");
+  if (!grid || grid.clientHeight === 0) return;
+  let guard = 0;
+  while (visibleCount < filteredShips.length &&
+         grid.scrollHeight <= grid.clientHeight + 200 &&
+         guard++ < 50) {
+    appendBatch();
+  }
+}
+
 function buildCard(ship) {
   const skin = equippedSkin(ship);
   const color = RARITY_COLORS[ship.rarityId] || "#666";
   const card = document.createElement("div");
   card.className = "card";
+  card.dataset.shipId = ship.id;
   card.style.borderColor = hexA(ship.rarityId === 6 ? "#ff4d4d" : color, 0.5);
   const stripBg = ship.rarityId === 6
     ? "linear-gradient(90deg, red, orange, yellow, green, blue, purple)"
@@ -313,10 +372,9 @@ function buildCard(ship) {
   `;
   const art = card.querySelector(".art");
   if (downloadedShips.has(ship.id)) {
-    setImgWithFallback(art, `ship_data/${skin.id}/shipyard.png`, skin.shipyardUrl);
+    setImgWithFallback(art, `ship_data/${skin.id}/shipyard.png`, [...skin.shipyardUrls, skin.iconUrl]);
   } else {
-    art.src = skin.shipyardUrl;
-    art.onerror = () => { art.onerror = null; art.src = skin.iconUrl; };
+    chainImage(art, [...skin.shipyardUrls, skin.iconUrl]);
   }
   card.addEventListener("click", () => openDetail(ship, card.querySelector(".art")));
   const heart = card.querySelector(".fav-heart");
@@ -334,6 +392,12 @@ function toggleFavorite(id) {
   else favorites.add(id);
   store.set("favorite_ship_ids", [...favorites]);
   applyFilters();
+  const heart = document.querySelector(`.card[data-ship-id="${CSS.escape(id)}"] .fav-heart`);
+  if (heart) {
+    heart.classList.remove("fav-pop");
+    void heart.offsetWidth;
+    heart.classList.add("fav-pop");
+  }
 }
 
 function buildFactionOptions() {
@@ -345,12 +409,54 @@ function buildFactionOptions() {
 // ---------------- detail ----------------
 // Shared-element (FLIP) flight: clone the source image at its rect and
 // animate it to the target element's rect, hiding the target meanwhile.
-function flyImageFromRect(sourceRect, srcUrl, targetEl) {
-  if (!sourceRect || !sourceRect.width || !targetEl) return;
+// Hero-style flight (mirrors the Flutter app's Hero transition): the
+// destination image rides a rect tween from source to target rect while
+// crossfading into the real target element at the end.
+let flightSeq = 0;
+
+function flyImageFromRect(sourceRect, srcUrl, targetEl, fallbackSrc, retries = 0, durationMs = 350) {
+  if (!targetEl) return;
+  if (!sourceRect || !sourceRect.width) { targetEl.style.opacity = ""; targetEl.style.visibility = ""; return; }
+  // Claim the flight slot first: invalidate any previous flight's timers
+  // and remove its clone, so stale cleanups can never reveal the target
+  // mid-flight or leave a ghost clone behind.
+  const token = ++flightSeq;
+  document.querySelectorAll(".flip-clone").forEach((c) => c.remove());
   const t = targetEl.getBoundingClientRect();
-  if (!t.width) return;
+  if (!t.width) {
+    // Hide with visibility (not just opacity): a leftover CSS animation on
+    // the target (e.g. skin slide-in, replayed when its view is re-shown)
+    // overrides inline opacity and would double-image under the clone.
+    targetEl.classList.remove("slide-in-right", "slide-in-left", "painting-enter");
+    targetEl.style.opacity = "0";
+    targetEl.style.visibility = "hidden";
+    setTimeout(() => { if (token === flightSeq) { targetEl.style.opacity = ""; targetEl.style.visibility = ""; } }, 2500);
+    if (targetEl.tagName === "IMG") {
+      if (targetEl.complete && targetEl.naturalWidth && retries < 5) {
+        // Image already decoded but box not laid out yet: retry next frame.
+        requestAnimationFrame(() => flyImageFromRect(sourceRect, srcUrl, targetEl, fallbackSrc, retries + 1, durationMs));
+      } else {
+        // Painting not loaded yet (zero-size box): retry the flight once it
+        // loads — but only if this flight is still current AND the target
+        // still wants this exact image. A skin/ship switch during the load
+        // reuses the same <img>, whose next load event must not resurrect
+        // the stale flight with the old ship's clone.
+        targetEl.addEventListener("load", () => {
+          if (token !== flightSeq) return;
+          const cur = targetEl.currentSrc || targetEl.src || "";
+          const idMatch = String(srcUrl || "").match(/\/(?:ship_data|skin)\/(\d+)\//);
+          if (idMatch && !cur.includes(`/${idMatch[1]}/`)) return;
+          flyImageFromRect(sourceRect, srcUrl, targetEl, fallbackSrc, 0, durationMs);
+        }, { once: true });
+      }
+    }
+    return;
+  }
   const clone = document.createElement("img");
   clone.src = srcUrl;
+  if (fallbackSrc && fallbackSrc !== srcUrl) {
+    clone.onerror = () => { clone.onerror = null; clone.src = fallbackSrc; };
+  }
   clone.className = "flip-clone";
   const fit = getComputedStyle(targetEl).objectFit;
   Object.assign(clone.style, {
@@ -359,35 +465,122 @@ function flyImageFromRect(sourceRect, srcUrl, targetEl) {
     objectFit: fit === "contain" ? "contain" : "cover", objectPosition: "top center",
   });
   document.body.appendChild(clone);
+  // Target stays fully hidden until the clone lands on it, then the real
+  // element appears exactly as the clone is removed ("creates" the card).
+  // Visibility + stripping animation classes: CSS animations override
+  // inline opacity, and Chromium replays a finished slide-in when the
+  // view is re-displayed — that was the double-image during flights.
+  targetEl.classList.remove("slide-in-right", "slide-in-left", "painting-enter");
+  targetEl.style.opacity = "0";
   targetEl.style.visibility = "hidden";
   requestAnimationFrame(() => {
-    clone.style.transition = "left .45s cubic-bezier(.22,.61,.36,1), top .45s cubic-bezier(.22,.61,.36,1), width .45s cubic-bezier(.22,.61,.36,1), height .45s cubic-bezier(.22,.61,.36,1)";
+    clone.style.transition = `left ${durationMs}ms cubic-bezier(.25,.46,.45,.94), top ${durationMs}ms cubic-bezier(.25,.46,.45,.94), width ${durationMs}ms cubic-bezier(.25,.46,.45,.94), height ${durationMs}ms cubic-bezier(.25,.46,.45,.94)`;
     clone.style.left = `${t.left}px`;
     clone.style.top = `${t.top}px`;
     clone.style.width = `${t.width}px`;
     clone.style.height = `${t.height}px`;
   });
   setTimeout(() => {
-    targetEl.style.visibility = "";
+    if (token !== flightSeq) return;
     clone.remove();
-  }, 480);
+    targetEl.style.transition = "";
+    // Only reveal once the target's REAL image has loaded. If it is still
+    // downloading (slow remote painting), stay hidden and reveal on load —
+    // revealing on a timer would flash whatever bitmap was there before.
+    if (targetEl.tagName === "IMG" && !(targetEl.complete && targetEl.naturalWidth)) {
+      targetEl.addEventListener("load", () => { if (token === flightSeq) { targetEl.style.opacity = ""; targetEl.style.visibility = ""; } }, { once: true });
+      setTimeout(() => { if (token === flightSeq) { targetEl.style.opacity = ""; targetEl.style.visibility = ""; } }, 2500);
+    } else {
+      targetEl.style.opacity = "";
+      targetEl.style.visibility = "";
+    }
+  }, durationMs + 30);
+}
+
+let detailLeaving = false;
+
+// Reverse flip-out of the skin cards (last-to-first) when leaving the
+// detail page — deliberately fast/snappy; returns how long the exit
+// should wait before switching.
+function flipOutSkins() {
+  const list = $("skin-list");
+  if (!list) return 0;
+  const items = [...list.querySelectorAll(".skin-item")];
+  if (!items.length) return 0;
+  list.classList.add("flip-out");
+  items.forEach((el, i) => {
+    el.style.animationDelay = `${Math.min((items.length - 1 - i) * 12, 180)}ms`;
+  });
+  return Math.min(Math.max(items.length - 1, 0) * 12, 180) + 240;
+}
+
+function flipInSkins() {
+  const list = $("skin-list");
+  if (!list) return;
+  const items = [...list.querySelectorAll(".skin-item")];
+  list.classList.add("flip-in");
+  items.forEach((el, i) => { el.style.animationDelay = `${Math.min(i * 110, 1200)}ms`; });
+  clearTimeout(list._flipTimer);
+  list._flipTimer = setTimeout(() => {
+    list.classList.remove("flip-in");
+    items.forEach((el) => { el.style.animationDelay = ""; });
+  }, Math.min(items.length * 110, 1200) + 850);
+}
+
+// Single-line skin labels: if a name is wider than its label, ticker-scroll
+// it right-to-left (pausing at both ends) so the full text is revealed.
+function fitSkinNames() {
+  document.querySelectorAll(".skin-name").forEach((nameEl) => {
+    const span = nameEl.querySelector("span");
+    if (!span) return;
+    nameEl.classList.remove("marquee");
+    span.style.animationDuration = "";
+    const avail = nameEl.clientWidth - 12; // label padding 6px each side
+    const textW = span.scrollWidth;
+    if (avail > 40 && textW > avail) {
+      const dx = -(textW - avail);
+      nameEl.style.setProperty("--marquee-dx", `${dx}px`);
+      span.style.animationDuration = `${Math.min(8, Math.max(3, 2.2 + (textW - avail) / 28)).toFixed(2)}s`;
+      nameEl.classList.add("marquee");
+    }
+  });
 }
 
 // Animated page switch: current view slides/fades out, next slides/fades in.
 // dir=1 = forward (exit left, enter from right); dir=-1 = back.
+// Exit-only switch for reverse shared-element flights: fade/slide the
+// current view out, swap instantly (no enter transform on the destination,
+// so the flight's landing rect is final and pixel-exact), then callback.
+function showViewExitOnly(name, dir = -1, onSwitched, exitMs = 200) {
+  const current = document.querySelector(".view:not(.hidden)");
+  const next = $(`${name}-view`);
+  if (!current || current === next) { showView(name); onSwitched?.(); return; }
+  const exitAnim = current.animate(
+    [{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-14 * dir}px)` }],
+    { duration: exitMs, easing: "ease-in", fill: "forwards" },
+  );
+  setTimeout(() => {
+    exitAnim.cancel();
+    current.style.opacity = "";
+    current.style.transform = "";
+    showView(name);
+    onSwitched?.();
+  }, exitMs);
+}
+
 function showViewAnimated(name, dir = 1) {
   const current = document.querySelector(".view:not(.hidden)");
   const next = $(`${name}-view`);
   if (!current || current === next) { showView(name); return; }
   const exitAnim = current.animate(
-    [{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-28 * dir}px)` }],
+    [{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-14 * dir}px)` }],
     { duration: 200, easing: "ease-in", fill: "forwards" },
   );
   setTimeout(() => {
     exitAnim.cancel();
     showView(name);
     next.animate(
-      [{ opacity: 0, transform: `translateX(${28 * dir}px)` }, { opacity: 1, transform: "translateX(0)" }],
+      [{ opacity: 0, transform: `translateX(${14 * dir}px)` }, { opacity: 1, transform: "translateX(0)" }],
       { duration: 320, easing: "cubic-bezier(.22,.61,.36,1)", fill: "forwards" },
     );
   }, 200);
@@ -395,22 +588,36 @@ function showViewAnimated(name, dir = 1) {
 
 async function setSkinBackground(ship, skin, imgEl) {
   if (!imgEl || !ship || !skin) return;
+  imgEl.removeAttribute("src"); // never keep showing the previous skin's bg
   const mid = getModelIdForSkin(skin);
   const base = serverBase || (await ensureServer());
   imgEl.style.display = "block";
-  imgEl.onerror = () => { imgEl.onerror = null; imgEl.src = rarityBgById(ship.rarityId); };
-  imgEl.src = base && mid ? `${base}live2d/${mid}/background.png` : rarityBgById(ship.rarityId);
+  imgEl.onerror = () => { imgEl.onerror = null; imgEl.src = "assets/dock_bg.png"; };
+  imgEl.src = base && mid ? `${base}live2d/${mid}/background.png` : "assets/dock_bg.png";
 }
 
 function openDetail(ship, sourceImg) {
+  detailLeaving = false;
   const sourceRect = sourceImg ? sourceImg.getBoundingClientRect() : null;
   const sourceSrc = sourceImg ? (sourceImg.currentSrc || sourceImg.src) : null;
   currentShip = ship;
   selectedSkin = equippedSkin(ship);
+  // Hide the painting BEFORE switching views so it never flashes at its
+  // final position before the flight clone arrives.
+  $("detail-painting").classList.remove("slide-in-right", "slide-in-left", "painting-enter");
+  $("detail-painting").style.opacity = "0";
+  $("detail-painting").style.visibility = "hidden";
   showView("detail");
   renderDetail();
+  flipInSkins();
+  // Voicelines unfold downward on open (collapses in reverse on back).
+  requestAnimationFrame(() => requestAnimationFrame(() => $("voice-collapse")?.classList.add("open")));
   if (sourceRect && sourceRect.width) {
-    requestAnimationFrame(() => flyImageFromRect(sourceRect, sourceSrc, $("detail-painting")));
+    const skin = selectedSkin;
+    const paintingSrc = downloadedShips.has(ship.id) && serverBase
+      ? `${serverBase}ship_data/${skin.id}/painting.png`
+      : skin.paintingUrl;
+    requestAnimationFrame(() => flyImageFromRect(sourceRect, paintingSrc, $("detail-painting"), sourceSrc));
   }
 }
 
@@ -421,6 +628,9 @@ function renderDetail() {
   $("detail-fav").classList.toggle("active", favorites.has(ship.id));
 
   const painting = $("detail-painting");
+  // Strip leftover slide classes: Chromium replays them when the detail
+  // view is re-shown, overriding flight hiding (double-image bug).
+  painting.classList.remove("slide-in-right", "slide-in-left", "painting-enter");
   setImgWithFallback(painting, `ship_data/${selectedSkin.id}/painting.png`, selectedSkin.paintingUrl);
   setSkinBackground(ship, selectedSkin, $("detail-bg"));
 
@@ -432,19 +642,20 @@ function renderDetail() {
   `;
 
   const skinList = $("skin-list");
+  skinList.classList.remove("flip-in", "flip-out");
   skinList.innerHTML = "";
   for (const skin of ship.skins) {
     const el = document.createElement("div");
     el.className = "skin-item" +
       (skin.id === selectedSkin.id ? " selected" : "") +
       (skin.id === ship.equippedSkinId ? " equipped" : "");
-    el.innerHTML = `<img alt="" loading="lazy"><div class="skin-name">${escapeHtml(skin.name)}</div>`;
+    el.innerHTML = `<img alt="" loading="lazy"><div class="skin-name"><span>${escapeHtml(skin.name)}</span></div>`;
+    el.title = skin.name;
     const img = el.querySelector("img");
     if (downloadedShips.has(ship.id)) {
-      setImgWithFallback(img, `ship_data/${skin.id}/shipyard.png`, skin.shipyardUrl);
+      setImgWithFallback(img, `ship_data/${skin.id}/shipyard.png`, [...skin.shipyardUrls, skin.iconUrl]);
     } else {
-      img.src = skin.shipyardUrl;
-      img.onerror = () => { img.onerror = null; img.src = skin.iconUrl; };
+      chainImage(img, [...skin.shipyardUrls, skin.iconUrl]);
     }
     el.addEventListener("click", () => {
       const prevIdx = ship.skins.indexOf(selectedSkin);
@@ -465,7 +676,7 @@ function renderDetail() {
   const equipHint = document.createElement("div");
   equipHint.className = "equip-hint";
   equipHint.style.cssText = "font-size:11px;color:var(--dim);margin-top:6px";
-  equipHint.textContent = "Click a skin to preview · double-click to equip";
+  equipHint.textContent = "Click a skin to preview · EQUIP button or double-click to equip";
   skinList.after(equipHint);
 
   const isDownloaded = downloadedShips.has(ship.id);
@@ -475,9 +686,15 @@ function renderDetail() {
 
   const modelId = getModelIdForSkin(selectedSkin);
   $("inspect-l2d-btn").classList.toggle("hidden", !modelId);
+
+  const equipBtn = $("equip-btn");
+  const isEq = selectedSkin.id === ship.equippedSkinId;
+  equipBtn.textContent = isEq ? "✓ EQUIPPED" : "EQUIP SKIN";
+  equipBtn.classList.toggle("equipped", isEq);
   $("inspect-l2d-btn").textContent = modelId ? `▶ LIVE2D (${modelId})` : "▶ LIVE2D";
 
   renderVoicelines();
+  requestAnimationFrame(fitSkinNames);
 }
 
 function equipSkin(skin) {
@@ -726,9 +943,12 @@ function openInspect() {
   const sourceRect = sourceEl.getBoundingClientRect();
   const sourceSrc = sourceEl.currentSrc || sourceEl.src;
   resetInspectTransform();
+  $("inspect-img").style.opacity = "0";
+  $("inspect-img").style.visibility = "hidden";
   showView("inspect");
   $("inspect-title").textContent = `${currentShip.name} — ${selectedSkin.name}`;
   const img = $("inspect-img");
+  img.removeAttribute("src"); // clear previous ship's picture before loading the new one
   setImgWithFallback(img, `ship_data/${selectedSkin.id}/painting.png`, selectedSkin.paintingUrl);
   setSkinBackground(currentShip, selectedSkin, $("inspect-bg"));
   $("inspect-view-l2d-btn").classList.toggle("hidden", !getModelIdForSkin(selectedSkin));
@@ -736,12 +956,17 @@ function openInspect() {
   const doFly = () => {
     if (flown) return;
     flown = true;
+    // Navigated away before the painting loaded: don't fly into a hidden view.
+    if ($("inspect-view").classList.contains("hidden")) { img.style.opacity = ""; img.style.visibility = ""; return; }
     flyImageFromRect(sourceRect, sourceSrc, img);
   };
   if (img.complete && img.naturalWidth) requestAnimationFrame(doFly);
   else {
     img.addEventListener("load", () => requestAnimationFrame(doFly), { once: true });
-    setTimeout(() => { if (img.getBoundingClientRect().width) doFly(); }, 700);
+    setTimeout(() => {
+      if (img.getBoundingClientRect().width) doFly();
+      else if (img.complete && img.naturalWidth) { img.style.opacity = ""; img.style.visibility = ""; }
+    }, 700);
   }
 }
 
@@ -911,8 +1136,7 @@ function renderSlotGrid(query = "") {
     el.className = "slot-item";
     el.innerHTML = `<img alt="" loading="lazy"><div>${escapeHtml(ship.name)}</div>`;
     const img = el.querySelector("img");
-    img.src = skin.iconUrl;
-    img.onerror = () => { img.onerror = null; img.src = skin.shipyardUrl; };
+    chainImage(img, [skin.iconUrl, ...skin.shipyardUrls]);
     el.addEventListener("click", () => {
       secretarySlots[editingSlot] = ship.id;
       store.set("secretary_slots", secretarySlots);
@@ -987,6 +1211,10 @@ function wireEvents() {
     applyFilters();
   });
   $("settings-btn").addEventListener("click", async () => {
+    const gear = $("settings-btn");
+    gear.classList.remove("spinning");
+    void gear.offsetWidth;
+    gear.classList.add("spinning");
     $("settings-modal").classList.remove("hidden");
     applyCardMode();
     try { $("storage-path").value = await invoke("get_storage_dir"); } catch { /* browser dev mode */ }
@@ -1065,8 +1293,56 @@ function wireEvents() {
   inspectImg.addEventListener("pointercancel", endInspectDrag);
   inspectImg.addEventListener("dblclick", resetInspectTransform);
 
-  $("detail-back").addEventListener("click", () => { showViewAnimated("dock", -1); applyFilters(); });
-  $("detail-fav").addEventListener("click", () => { toggleFavorite(currentShip.id); renderDetail(); });
+  $("detail-back").addEventListener("click", () => {
+    if (detailLeaving) return;
+    detailLeaving = true;
+    // Reverse shared-element flight: hide the dock card art up front, exit
+    // the detail page, then fly the painting back into the card icon —
+    // the card art only appears when the clone lands on it.
+    // Voicelines collapse upward in reverse as we leave, and the skin
+    // cards reverse-flip out (last-to-first) before the page switches.
+    $("voice-collapse")?.classList.remove("open");
+    const painting = $("detail-painting");
+    const sourceRect = painting.getBoundingClientRect();
+    const sourceSrc = painting.currentSrc || painting.src;
+    const sid = currentShip?.id;
+    const flipWaitMs = flipOutSkins();
+    setTimeout(() => {
+    applyFilters();
+    const preArt = sid ? document.querySelector(`.card[data-ship-id="${CSS.escape(sid)}"] .art`) : null;
+    if (preArt) { preArt.style.opacity = "0"; preArt.style.visibility = "hidden"; }
+    showViewExitOnly("dock", -1, () => {
+      // Deep-list ships aren't in the first rendered batch: append batches
+      // until this ship's card exists, scroll it into view, then fly to it.
+      let card = sid ? document.querySelector(`.card[data-ship-id="${CSS.escape(sid)}"]`) : null;
+      let guard = 0;
+      while (!card && visibleCount < filteredShips.length && guard++ < 100) {
+        appendBatch();
+        card = sid ? document.querySelector(`.card[data-ship-id="${CSS.escape(sid)}"]`) : null;
+      }
+      const art = card?.querySelector(".art");
+      if (art && sourceRect.width) {
+        art.style.opacity = "0";
+        art.style.visibility = "hidden";
+        // The grid was rebuilt while the dock was display:none, so its
+        // column fitting (ResizeObserver) hasn't run yet — force it now
+        // and measure the target next frame, or the flight lands on the
+        // stale hidden-layout rect and the card jumps away underneath.
+        fitCardColumns();
+        card.scrollIntoView({ block: "center" });
+        requestAnimationFrame(() => flyImageFromRect(sourceRect, sourceSrc, art, undefined, 0, 260));
+      } else if (preArt) { preArt.style.opacity = ""; preArt.style.visibility = ""; }
+    }, 140);
+    }, flipWaitMs);
+  });
+  $("detail-fav").addEventListener("click", () => {
+    toggleFavorite(currentShip.id);
+    renderDetail();
+    const btn = $("detail-fav");
+    btn.classList.remove("fav-pop");
+    void btn.offsetWidth;
+    btn.classList.add("fav-pop");
+  });
   $("download-btn").addEventListener("click", downloadShipData);
   $("delete-btn").addEventListener("click", deleteShipData);
   $("inspect-view-l2d-btn").addEventListener("click", () => {
@@ -1074,10 +1350,34 @@ function wireEvents() {
   });
   $("detail-painting").addEventListener("click", openInspect);
   $("inspect-btn").addEventListener("click", openInspect);
+  $("equip-btn").addEventListener("click", () => {
+    if (currentShip && selectedSkin && selectedSkin.id !== currentShip.equippedSkinId) {
+      equipSkin(selectedSkin);
+    }
+  });
   $("inspect-back").addEventListener("click", () => {
+    const img = $("inspect-img");
+    const sourceRect = img.getBoundingClientRect();
+    const sourceSrc = img.currentSrc || img.src;
+    if (currentShip) {
+      // Only re-render if the detail painting isn't already this skin —
+      // re-setting its src here would restart the load and race the flight.
+      const curPainting = $("detail-painting");
+      const curSrc = curPainting.currentSrc || curPainting.src || "";
+      if (selectedSkin && !curSrc.includes(String(selectedSkin.id))) renderDetail();
+      $("detail-painting").classList.remove("slide-in-right", "slide-in-left", "painting-enter");
+  $("detail-painting").style.opacity = "0";
+  $("detail-painting").style.visibility = "hidden";
+    }
+    // Seamless handoff: hide the inspect picture and switch views in the
+    // same frame; the flight clone takes over at the exact same rect, so
+    // there's no fading old picture and no blank gap.
+    img.style.opacity = "0";
+    img.style.visibility = "hidden";
     resetInspectTransform();
-    if (currentShip) renderDetail();
-    showViewAnimated("detail", -1);
+    img.removeAttribute("src");
+    showView("detail");
+    flyImageFromRect(sourceRect, sourceSrc, $("detail-painting"));
   });
   $("inspect-l2d-btn").addEventListener("click", () => {
     if (currentShip && selectedSkin) openLive2D(currentShip, selectedSkin);
@@ -1133,7 +1433,7 @@ function wireEvents() {
   });
 
   window.addEventListener("resize", () => { fitModel(); requestAnimationFrame(() => fitModel()); });
-  window.addEventListener("resize", () => fitCardColumns());
+  window.addEventListener("resize", () => { fitCardColumns(); fitSkinNames(); });
 }
 
 // Background update check (Tauri updater, GitHub Releases latest.json).
@@ -1177,6 +1477,7 @@ async function init() {
     if (Math.abs(w - lastGridW) < 1) return;
     lastGridW = w;
     fitCardColumns();
+    ensureFillViewport();
   }).observe($("grid"));
   const savedStorage = store.get("custom_storage_dir", null);
   if (savedStorage) {

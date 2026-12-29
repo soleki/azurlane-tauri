@@ -58,16 +58,17 @@ body {
 .grid {
   flex: 1; overflow-y: auto;
   display: flex; flex-wrap: wrap;
-  gap: 5px; padding: 8px; align-content: flex-start;
+  gap: 8px; padding: 8px; align-content: flex-start;
 }
-/* Like the Flutter app: a fixed 7-column dock grid (5 on narrow windows). */
-.card { flex: 0 0 calc(100% / 7 - 5px); }
+/* Like the Flutter app: a fixed 7-column dock grid (5 on narrow windows).
+   Basis accounts for the 8px gap: (100% - (n-1)*8px) / n. */
+.card { flex: 0 0 calc((100% - 48px) / 7); }
 @media (max-width: 1100px) {
-  .card { flex-basis: calc(100% / 5 - 4px); }
+  .card { flex-basis: calc((100% - 32px) / 5); }
 }
 @media (max-width: 720px) {
   .grid { gap: 5px; padding: 8px; }
-  .card { flex-basis: calc(100% / 3 - 4px); }
+  .card { flex-basis: calc((100% - 10px) / 3); }
   .card .name-plate { font-size: 11px; }
 }
 /* Dock cards match the Flutter app: full-bleed shipyard art over the rarity
@@ -75,7 +76,7 @@ body {
    with centered white text at the bottom. */
 .card {
   position: relative;
-  border-radius: 4px; border: 2.5px solid #555;
+  border-radius: 2px; border: 2.5px solid #555;
   background: #000; overflow: hidden; cursor: pointer;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.5);
 }
@@ -86,6 +87,16 @@ body {
    width — wider windows simply fit more cards per row. */
 .grid.fixed-cards .card { flex: 0 0 var(--card-w, 170px); height: var(--card-h, 212px); }
 .grid.fixed-cards .card::before { padding-top: 0; }
+/* Subtle 3D lift on hover + press feedback. */
+.card { transition: transform 0.18s ease, box-shadow 0.18s ease; }
+.card:hover {
+  transform: translateY(-4px) scale(1.02);
+  box-shadow: 0 10px 18px rgba(0, 0, 0, 0.55);
+  z-index: 2;
+}
+.card:active { transform: scale(0.97); }
+.card .art { transition: transform 0.35s ease; }
+.card:hover .art { transform: scale(1.06); }
 .card .rarity-bg { position: absolute; left: 4px; right: 4px; top: 0; bottom: 0; width: calc(100% - 8px); height: 100%; object-fit: cover; }
 .card .art {
   position: absolute; left: 4px; right: 4px; top: 2px; bottom: 2px;
@@ -114,9 +125,23 @@ body {
 }
 .card .fav-heart {
   position: absolute; right: 6px; bottom: 26px; z-index: 4;
-  color: #ff5b7f; font-size: 13px; cursor: pointer;
+  color: #ff5b7f; font-size: 18px; cursor: pointer;
   text-shadow: 0 1px 3px #000;
 }
+@keyframes fav-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45); }
+  100% { transform: scale(1); }
+}
+.fav-pop { animation: fav-pop 0.45s cubic-bezier(0.22, 0.61, 0.36, 1); }
+#detail-fav { width: 44px; height: 44px; font-size: 22px; }
+#settings-btn { transition: transform 0.35s ease, color 0.2s; }
+#settings-btn:hover { transform: rotate(60deg); }
+@keyframes gear-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+#settings-btn.spinning { animation: gear-spin 0.5s ease; }
 .card .shine {
   position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 4px;
 }
@@ -158,6 +183,22 @@ body {
   to { transform: translateX(0); opacity: 1; }
 }
 #detail-painting.slide-in-right { animation: slide-in-right 0.35s cubic-bezier(0.22, 0.61, 0.36, 1); }
+@keyframes painting-enter {
+  from { opacity: 0; transform: scale(0.94) translateY(10px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+#detail-painting.painting-enter { animation: painting-enter 0.45s cubic-bezier(0.22, 0.61, 0.36, 1); }
+@keyframes panel-in {
+  from { opacity: 0; transform: translate(16px, -50%); }
+  to { opacity: 1; transform: translate(0, -50%); }
+}
+.motion-panel { animation: panel-in 0.25s cubic-bezier(0.22, 0.61, 0.36, 1); }
+#dock-view::before {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: url("/assets/dock_bg.png") center / cover no-repeat;
+  opacity: 0.16;
+}
+#dock-view .topbar, #dock-view .status-line, #dock-view .grid { position: relative; z-index: 1; }
 #detail-painting.slide-in-left { animation: slide-in-left 0.35s cubic-bezier(0.22, 0.61, 0.36, 1); }
 .settings-sub { color: var(--cyan); font-size: 12px; letter-spacing: 2px; }
 .center-msg {
@@ -166,13 +207,34 @@ body {
 }
 
 /* ---------- detail ---------- */
+/* Themed scrollbars matching the app palette (instead of default Windows). */
+.grid, .detail-right, .detail-left, .motion-panel, .slot-grid {
+  scrollbar-width: thin;
+  scrollbar-color: #2b6f8f transparent;
+}
+.grid::-webkit-scrollbar, .detail-right::-webkit-scrollbar, .detail-left::-webkit-scrollbar,
+.motion-panel::-webkit-scrollbar, .slot-grid::-webkit-scrollbar { width: 10px; }
+.grid::-webkit-scrollbar-track, .detail-right::-webkit-scrollbar-track, .detail-left::-webkit-scrollbar-track,
+.motion-panel::-webkit-scrollbar-track, .slot-grid::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04); border-radius: 5px;
+}
+.grid::-webkit-scrollbar-thumb, .detail-right::-webkit-scrollbar-thumb, .detail-left::-webkit-scrollbar-thumb,
+.motion-panel::-webkit-scrollbar-thumb, .slot-grid::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #2b6f8f, #1d4b63);
+  border-radius: 5px; border: 2px solid transparent; background-clip: padding-box;
+}
+.grid::-webkit-scrollbar-thumb:hover, .detail-right::-webkit-scrollbar-thumb:hover, .detail-left::-webkit-scrollbar-thumb:hover,
+.motion-panel::-webkit-scrollbar-thumb:hover, .slot-grid::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #38b6d8, #2b6f8f);
+  border: 2px solid transparent; background-clip: padding-box;
+}
 .detail-body { flex: 1; display: flex; min-height: 0; }
 .detail-left {
   width: 42%; flex: 0 0 auto; display: flex; flex-direction: column;
-  align-items: center; padding: 12px; gap: 10px; overflow-y: auto;
+  align-items: center; padding: 12px; gap: 10px; overflow-y: auto; overflow-x: hidden;
 }
 .detail-left img { max-width: 100%; max-height: 52vh; object-fit: contain; }
-.detail-right { flex: 1; overflow-y: auto; padding: 14px 18px; }
+.detail-right { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 18px; }
 .detail-right h3 { color: var(--cyan); font-size: 13px; letter-spacing: 2px; margin: 14px 0 8px; }
 .detail-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
 .back-btn {
@@ -196,16 +258,72 @@ body {
 .action-btn.danger { color: #ff8fa3; border-color: rgba(255,91,127,0.5); }
 .action-btn:disabled { opacity: 0.45; cursor: default; }
 .download-status { font-size: 12px; color: var(--dim); min-height: 16px; text-align: center; }
-.skin-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+/* Full-width equip button, like the Flutter app's EQUIP/EQUIPPED bar. */
+.equip-btn {
+  width: 100%; max-width: 340px; padding: 10px 18px; border-radius: 6px; cursor: pointer;
+  background: rgba(34, 211, 238, 0.2); border: 1.5px solid var(--cyan); color: var(--cyan);
+  font-size: 12px; font-weight: 800; letter-spacing: 1px;
+}
+.equip-btn.equipped {
+  background: rgba(74, 222, 128, 0.15); border-color: #4ade80; color: #4ade80; cursor: default;
+}
+.skin-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
 .skin-item {
   border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer;
-  background: #000; position: relative;
+  background: #000; position: relative; display: flex; flex-direction: column;
 }
-.skin-item img { width: 100%; height: 92px; object-fit: cover; display: block; }
+.skin-item img { width: 100%; height: 92px; object-fit: cover; display: block; flex: 0 0 auto; }
 .skin-item .skin-name {
-  font-size: 10px; padding: 4px 6px; color: var(--dim);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #0b0b18;
+  /* Single-line label below the thumbnail, centered like the original. */
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600; line-height: 1.3; padding: 5px 6px 6px;
+  color: var(--text); background: #0b0b18; white-space: nowrap; overflow: hidden;
 }
+.skin-item .skin-name span { display: inline-block; white-space: nowrap; }
+/* Long names: ticker-scroll right-to-left on hover to reveal the full text. */
+.skin-item .skin-name.marquee { justify-content: flex-start; }
+.skin-item .skin-name.marquee span { animation: none; }
+.skin-item:hover .skin-name.marquee span {
+  animation-name: skin-text-scroll;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes skin-text-scroll {
+  0%, 18% { transform: translateX(0); }
+  82%, 100% { transform: translateX(var(--marquee-dx, 0px)); }
+}
+/* Skin cards flip in left-to-right when a detail page opens. */
+@keyframes skin-flip-in {
+  from { opacity: 0; transform: perspective(600px) rotateY(65deg) translateY(6px); }
+  to { opacity: 1; transform: perspective(600px) rotateY(0deg) translateY(0); }
+}
+.skin-list.flip-in .skin-item {
+  animation: skin-flip-in 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  transform-origin: center center;
+}
+/* Reverse flip-out for skin cards when leaving the detail page back to
+   the dock: exact reverse of the flip-in (last skin first). */
+@keyframes skin-flip-out {
+  from { opacity: 1; transform: perspective(600px) rotateY(0deg) translateY(0); }
+  to { opacity: 0; transform: perspective(600px) rotateY(65deg) translateY(6px); }
+}
+.skin-list.flip-out .skin-item {
+  animation: skin-flip-out 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  transform-origin: center center;
+}
+/* Voicelines collapsible panel: unfolds top-to-bottom on detail open,
+   collapses in reverse when going back. */
+.voice-collapse {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  /* Closing (on back) is fast, pairing with the skin flip-out. */
+  transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.6, 1), opacity 0.25s ease;
+}
+.voice-collapse.open {
+  grid-template-rows: 1fr; opacity: 1;
+  /* Opening unfolds slowly/smoothly top-to-bottom. */
+  transition: grid-template-rows 0.9s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.55s ease;
+}
+.voice-collapse > .voiceline-list { min-height: 0; overflow: hidden; }
 .skin-item.selected { border-color: var(--cyan); }
 .skin-item.equipped::after {
   content: "EQUIPPED"; position: absolute; top: 4px; left: 4px;
@@ -221,7 +339,7 @@ body {
 .voice-row:hover { border-color: var(--cyan-dim); }
 .voice-row.playing { border-color: var(--cyan); }
 .voice-key { color: var(--cyan); font-size: 11px; font-weight: 800; flex: 0 0 auto; }
-.voice-text { font-size: 12px; color: var(--dim); }
+.voice-text { font-size: 12px; color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- viewer / secretary ---------- */
 .viewer-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -308,20 +426,30 @@ body {
   position: absolute; inset: 0; z-index: 20; background: rgba(3,3,12,0.96);
   display: flex; flex-direction: column; padding: 16px; gap: 12px;
 }
-.slot-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; align-content: start; }
+.slot-grid { flex: 1; overflow-y: auto; overflow-x: hidden; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; align-content: start; }
 .slot-item { cursor: pointer; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: #000; }
 .slot-item img { width: 100%; height: 96px; object-fit: cover; display: block; }
 .slot-item div { font-size: 10px; padding: 4px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- settings / toast ---------- */
 .modal {
-  position: absolute; inset: 0; z-index: 50;
+  position: absolute; inset: 0; z-index: 50; padding: 12px; box-sizing: border-box;
   background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center;
 }
 .modal-card {
   background: var(--panel); border: 1px solid var(--cyan); border-radius: 12px;
   padding: 24px; width: 420px; max-width: 92vw;
+  /* Never taller than the viewport: scroll internally instead of clipping
+     the header/footer on short windows (e.g. 960x600 minimum size). */
+  max-height: calc(100vh - 24px); overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: thin; scrollbar-color: #2b6f8f transparent;
   display: flex; flex-direction: column; gap: 16px;
+}
+.modal-card::-webkit-scrollbar { width: 10px; }
+.modal-card::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 5px; }
+.modal-card::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #2b6f8f, #1d4b63);
+  border-radius: 5px; border: 2px solid transparent; background-clip: padding-box;
 }
 .modal-card h2 { color: var(--cyan); font-size: 16px; letter-spacing: 3px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
