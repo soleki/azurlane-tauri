@@ -166,7 +166,7 @@ body {
 .inspect-img.dragging { cursor: grabbing; }
 .page-bg {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; opacity: 0.38; filter: brightness(0.6) saturate(0.9);
+  object-fit: cover; opacity: 0.30; filter: brightness(0.62) saturate(0.95);
   z-index: 0; pointer-events: none;
 }
 /* Per-skin L2D backgrounds are full scenes: show them brighter, like the
@@ -232,14 +232,43 @@ body {
   background: linear-gradient(180deg, #38b6d8, #2b6f8f);
   border: 2px solid transparent; background-clip: padding-box;
 }
-.detail-body { flex: 1; display: flex; min-height: 0; }
-.detail-left {
-  width: 42%; flex: 0 0 auto; display: flex; flex-direction: column;
-  align-items: center; padding: 12px; gap: 10px; overflow-y: auto; overflow-x: hidden;
+.detail-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.detail-stage {
+  flex: 1; min-height: 0; position: relative;
+  display: flex; align-items: flex-end; justify-content: center; padding: 8px 12px 0;
 }
-.detail-left img { max-width: 100%; max-height: 52vh; object-fit: contain; }
-.detail-right { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 18px; }
-.detail-right h3 { color: var(--cyan); font-size: 13px; letter-spacing: 2px; margin: 14px 0 8px; }
+.detail-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+#detail-meta { display: none; }
+.stage-actions { position: absolute; right: 14px; top: 10px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; }
+.tool-btn {
+  width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
+  background: rgba(0,0,0,0.55); border: 1.5px solid var(--cyan-dim); color: var(--cyan);
+  font-size: 16px; line-height: 1;
+}
+.tool-btn:hover { border-color: var(--cyan); }
+.stage-panel {
+  margin-top: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 190px;
+  background: rgba(5,8,20,0.88); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 10px;
+}
+.stage-panel .action-btn, .stage-panel .equip-btn { width: 100%; }
+.detail-voice { padding: 2px 18px 0; }
+.voice-head { display: flex; align-items: center; justify-content: space-between; color: var(--cyan); font-size: 13px; letter-spacing: 2px; font-weight: 700; }
+.detail-carousel { padding: 8px 12px 12px; flex: 0 0 auto; }
+.detail-carousel .skin-list {
+  display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px;
+  scrollbar-width: thin; scrollbar-color: #2b6f8f transparent;
+}
+.detail-carousel .skin-list::-webkit-scrollbar { height: 10px; }
+.detail-carousel .skin-list::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 5px; }
+.detail-carousel .skin-list::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #2b6f8f, #1d4b63);
+  border-radius: 5px; border: 2px solid transparent; background-clip: padding-box;
+}
+.detail-carousel .skin-list::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #38b6d8, #2b6f8f);
+  border: 2px solid transparent; background-clip: padding-box;
+}
+.detail-carousel .skin-item { flex: 0 0 104px; }
 .detail-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
 .back-btn {
   width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto;

@@ -233,10 +233,10 @@ function rarityBgById(rarityId) {
   return `assets/backgrounds/${letter}.png`;
 }
 
-// The Android app shows Bulin as Common (c.png) regardless of data rarity.
+// Detail/inspect fallback uses the SAME artwork family as the dock cards
+// (star_level_card tiles, by rarity) so the two pages match.
 function detailBackgroundFor(ship) {
-  if (ship.id === "10000" || /bulin/i.test(ship.name)) return "assets/backgrounds/c.png";
-  return rarityBgById(ship.rarityId);
+  return rarityBgAsset(ship);
 }
 
 function getModelId(skinName) {
@@ -619,10 +619,10 @@ function openDetail(ship, sourceImg) {
   $("detail-painting").style.opacity = "0";
   $("detail-painting").style.visibility = "hidden";
   showView("detail");
+  $("stage-actions-panel")?.classList.add("hidden");
+  $("voice-collapse")?.classList.remove("open");
   renderDetail();
   flipInSkins();
-  // Voicelines unfold downward on open (collapses in reverse on back).
-  requestAnimationFrame(() => requestAnimationFrame(() => $("voice-collapse")?.classList.add("open")));
   if (sourceRect && sourceRect.width) {
     const skin = selectedSkin;
     const paintingSrc = downloadedShips.has(ship.id) && serverBase
@@ -645,12 +645,7 @@ function renderDetail() {
   setImgWithFallback(painting, `ship_data/${selectedSkin.id}/painting.png`, selectedSkin.paintingUrl);
   setSkinBackground(ship, selectedSkin, $("detail-bg"));
 
-  const rarityColor = RARITY_COLORS[ship.rarityId] || "#999";
-  $("detail-meta").innerHTML = `
-    <span class="meta-chip" style="color:${rarityColor};border-color:${rarityColor}">${escapeHtml(ship.rarity.toUpperCase())}</span>
-    <span class="meta-chip">${escapeHtml(ship.faction)}</span>
-    <span class="meta-chip">Lv.100</span>
-  `;
+  // Meta chips removed in the redesign (rarity/faction/level not shown).
 
   const skinList = $("skin-list");
   skinList.classList.remove("flip-in", "flip-out");
@@ -671,6 +666,7 @@ function renderDetail() {
     el.addEventListener("click", () => {
       const prevIdx = ship.skins.indexOf(selectedSkin);
       const idx = ship.skins.indexOf(skin);
+      el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
       selectedSkin = skin;
       renderDetail();
       if (idx !== prevIdx) {
@@ -1355,6 +1351,8 @@ function wireEvents() {
     void btn.offsetWidth;
     btn.classList.add("fav-pop");
   });
+  $("stage-actions-toggle")?.addEventListener("click", () => $("stage-actions-panel")?.classList.toggle("hidden"));
+  $("voice-toggle")?.addEventListener("click", () => $("voice-collapse")?.classList.toggle("open"));
   $("download-btn").addEventListener("click", downloadShipData);
   $("delete-btn").addEventListener("click", deleteShipData);
   $("inspect-view-l2d-btn").addEventListener("click", () => {
@@ -1451,12 +1449,32 @@ function wireEvents() {
 // Background update check (Tauri updater, GitHub Releases latest.json).
 // On failure (offline, browser dev mode, no release yet) it stays silent.
 // manual=true adds user-visible status (Settings > Check for Updates).
+const UPDATE_ENDPOINTS = [
+  "https://raw.githubusercontent.com/soleki/azurlane-card-images/main/latest.json",
+  "https://github.com/soleki/azurlane-tauri/releases/latest/download/latest.json",
+];
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
 async function checkForUpdates(manual = false) {
   const statusEl = $("update-status");
   const setStatus = (msg) => { if (manual && statusEl) statusEl.textContent = msg; };
   try {
     setStatus("Checking for updates…");
-    const update = await check({ timeout: 20000 });
+    let update = null;
+    let lastErr = null;
+    for (const ep of UPDATE_ENDPOINTS) {
+      try {
+        update = await withTimeout(check({ endpoints: [ep], timeout: 12000 }), 14000);
+        if (update) break;
+      } catch (e) { lastErr = e; }
+    }
+    if (!update && lastErr) throw lastErr;
     if (!update) {
       if (manual) { setStatus("You're on the latest version."); toast("App is up to date."); }
       return;
