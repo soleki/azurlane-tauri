@@ -169,6 +169,10 @@ body {
   object-fit: cover; opacity: 0.38; filter: brightness(0.6) saturate(0.9);
   z-index: 0; pointer-events: none;
 }
+/* Per-skin L2D backgrounds are full scenes: show them brighter, like the
+   dedicated background image layer. Rarity-letter fallbacks keep the
+   dimmer treatment above via the inline class swap in setSkinBackground. */
+.page-bg.skin-bg { opacity: 0.55; filter: brightness(0.75) saturate(1); }
 #detail-view .topbar, #detail-view .detail-body { position: relative; z-index: 1; }
 .flip-clone {
   position: fixed; z-index: 100; pointer-events: none;

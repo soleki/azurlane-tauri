@@ -227,8 +227,16 @@ function rarityBgAsset(ship) {
 }
 
 function rarityBgById(rarityId) {
+  // Like the Android app's _getBackgroundAsset(): star level 3=Rare(n),
+  // 4=Elite(e), 5=Super Rare(s), 6=Ultra Rare(u), everything else Common(c).
   const letter = { 3: "n", 4: "e", 5: "s", 6: "u" }[rarityId] || "c";
   return `assets/backgrounds/${letter}.png`;
+}
+
+// The Android app shows Bulin as Common (c.png) regardless of data rarity.
+function detailBackgroundFor(ship) {
+  if (ship.id === "10000" || /bulin/i.test(ship.name)) return "assets/backgrounds/c.png";
+  return rarityBgById(ship.rarityId);
 }
 
 function getModelId(skinName) {
@@ -589,11 +597,14 @@ function showViewAnimated(name, dir = 1) {
 async function setSkinBackground(ship, skin, imgEl) {
   if (!imgEl || !ship || !skin) return;
   imgEl.removeAttribute("src"); // never keep showing the previous skin's bg
+  imgEl.classList.remove("skin-bg");
   const mid = getModelIdForSkin(skin);
   const base = serverBase || (await ensureServer());
   imgEl.style.display = "block";
-  imgEl.onerror = () => { imgEl.onerror = null; imgEl.src = "assets/dock_bg.png"; };
-  imgEl.src = base && mid ? `${base}live2d/${mid}/background.png` : "assets/dock_bg.png";
+  // Fallback matches the Android app: rarity-letter background by ship rarity.
+  imgEl.onerror = () => { imgEl.onerror = null; imgEl.src = detailBackgroundFor(ship); };
+  imgEl.src = base && mid ? `${base}live2d/${mid}/background.png` : detailBackgroundFor(ship);
+  if (base && mid) imgEl.classList.add("skin-bg");
 }
 
 function openDetail(ship, sourceImg) {
@@ -1244,6 +1255,7 @@ function wireEvents() {
     }
   });
   $("settings-close").addEventListener("click", () => $("settings-modal").classList.add("hidden"));
+  $("update-btn")?.addEventListener("click", () => checkForUpdates(true));
   const vol = $("volume");
   vol.value = volume;
   vol.addEventListener("input", (e) => {
@@ -1438,31 +1450,39 @@ function wireEvents() {
 
 // Background update check (Tauri updater, GitHub Releases latest.json).
 // On failure (offline, browser dev mode, no release yet) it stays silent.
-async function checkForUpdates() {
+// manual=true adds user-visible status (Settings > Check for Updates).
+async function checkForUpdates(manual = false) {
+  const statusEl = $("update-status");
+  const setStatus = (msg) => { if (manual && statusEl) statusEl.textContent = msg; };
   try {
+    setStatus("Checking for updates…");
     const update = await check({ timeout: 20000 });
-    if (!update) return;
+    if (!update) {
+      if (manual) { setStatus("You're on the latest version."); toast("App is up to date."); }
+      return;
+    }
     const ok = await dialogConfirm(
       `Version ${update.version} is available.\nDownload and install now?`,
       { title: "Update available", kind: "info" },
     );
-    if (!ok) return;
+    if (!ok) { setStatus(`Version ${update.version} available — press again to install.`); return; }
     let downloaded = 0;
     let total = 0;
     await update.downloadAndInstall((event) => {
       if (event.event === "Started") {
         total = event.data.contentLength || 0;
-        toast("Downloading update…");
+        setStatus("Downloading update…"); toast("Downloading update…");
       } else if (event.event === "Progress") {
         downloaded += event.data.chunkLength;
-        if (total > 0) toast(`Downloading update… ${Math.round((downloaded / total) * 100)}%`, 1000);
+        if (total > 0) { const p = `${Math.round((downloaded / total) * 100)}%`; setStatus(`Downloading update… ${p}`); toast(`Downloading update… ${p}`, 1000); }
       } else if (event.event === "Finished") {
-        toast("Installing update…");
+        setStatus("Installing update…"); toast("Installing update…");
       }
     });
     await relaunch();
   } catch (e) {
     console.warn("update check failed", e);
+    if (manual) setStatus(`Update check failed: ${e?.message || e}`);
   }
 }
 
