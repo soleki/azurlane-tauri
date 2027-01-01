@@ -537,6 +537,262 @@ function flipInSkins() {
 
 // Single-line skin labels: if a name is wider than its label, ticker-scroll
 // it right-to-left (pausing at both ends) so the full text is revealed.
+// Endless loop carousel: DOM order is [last2 clones, ...skins, first2
+// clones] so selection can wrap without blank ends. `carouselState`
+// tracks the virtual index; the real (non-clone) thumb is always the
+// selected one, and clones let the strip wrap seamlessly.
+let carouselSelIdx = 0;
+const LEAD_CLONES = 3; // leading clones in the strip (see buildLoopClones)
+
+function applyThumbTo(img, skin, ship, cache) {
+  const cached = cache.get(skin.id);
+  if (cached && cached.done) {
+    img.src = cached.src; // already decoded — instant
+  } else if (cached) {
+    cached.subs.push((src) => { img.src = src; });
+  } else if (downloadedShips.has(ship.id)) {
+    setImgWithFallback(img, `ship_data/${skin.id}/shipyard.png`, [...skin.shipyardUrls, skin.iconUrl]);
+  } else {
+    chainImage(img, [...skin.shipyardUrls, skin.iconUrl]);
+  }
+}
+
+function buildLoopClones() {
+  const list = $("skin-list");
+  if (!list) return;
+  list.querySelectorAll(".skin-item.clone").forEach((c) => c.remove());
+  const reals = [...list.querySelectorAll(".skin-item:not(.clone)")];
+  // Fewer than 3 skins: no loop clones (the wrap/offset math needs 3 per
+  // side). Short-list mode centers the real thumbs and shows one dot per skin.
+  const shortList = reals.length < 3;
+  list.classList.toggle("short-list", shortList);
+  if (shortList) return;
+  const ship = currentShip;
+  const cache = ship ? shipThumbCache(ship) : null;
+  const mkClone = (src) => {
+    const c = src.cloneNode(true);
+    c.classList.add("clone");
+    c.classList.remove("selected");
+    c.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    // Re-bind the thumbnail through the cache: cloneNode was taken before
+    // async loads finished (cold cache) so the copied <img> may have no src.
+    if (ship && cache) {
+      const nm = c.querySelector(".skin-name")?.textContent?.trim();
+      const skin = ship.skins.find((s) => s.name === nm);
+      const img = c.querySelector("img");
+      if (skin && img) { img.removeAttribute("src"); applyThumbTo(img, skin, ship, cache); }
+    }
+    return c;
+  };
+  // 3 clones each side so a wrap slide (±1) always shows 5 full thumbs:
+  // strip reads [n-3, n-2, n-1, 0, 1, ..., n-1, 0, 1, 2].
+  const LEAD = LEAD_CLONES;
+  for (let k = LEAD; k >= 1; k--) {
+    list.insertBefore(mkClone(reals[reals.length - k]), reals[0]);
+  }
+  for (let k = 0; k < LEAD; k++) {
+    list.appendChild(mkClone(reals[k % reals.length]));
+  }
+}
+
+function markCarouselEdges() {
+  const list = $("skin-list");
+  if (!list) return;
+  const items = [...list.querySelectorAll(".skin-item")];
+  if (list.classList.contains("short-list")) {
+    // 1–2 skins: everything visible, centered by CSS, no edge fading.
+    items.forEach((el) => {
+      el.classList.add("in-window");
+      el.classList.remove("edge-slot", "edge-left", "edge-right", "near-edge");
+    });
+    buildDots();
+    return;
+  }
+  // Window follows the VIRTUAL position (carouselSelIdx, +3 leading clones)
+  // — during a wrap slide the center slot holds a clone, so using the real
+  // index here would mark the actually visible thumbs as out-of-window
+  // (dimmed 0.45) for the whole slide before snapping.
+  const centerPos = carouselSelIdx + LEAD_CLONES;
+  items.forEach((el, pos) => {
+    const d = pos - centerPos;
+    el.classList.toggle("in-window", Math.abs(d) <= 2);
+    el.classList.toggle("edge-slot", Math.abs(d) === 2);
+    el.classList.toggle("edge-left", d === -2);
+    el.classList.toggle("edge-right", d === 2);
+    el.classList.toggle("near-edge", Math.abs(d) > 2);
+  });
+  buildDots();
+}
+
+// 7-dot track in a 5-dot window: at rest translateX(-17) shows dots 1..5
+// with dot 3 glowing in the center. Called after markCarouselEdges.
+function buildDots() {
+  const dots = $("skin-dots");
+  if (!dots) return;
+  const list = $("skin-list");
+  if (list?.classList.contains("short-list")) {
+    // One dot per skin (1–2), the selected one lit.
+    const n = currentShip ? currentShip.skins.length : 1;
+    const mode = `short:${n}`;
+    if (dots.dataset.mode !== mode) {
+      dots.dataset.mode = mode;
+      dots.innerHTML = `<div class="dots-short">${'<span class="dot"></span>'.repeat(n)}</div>`;
+    }
+    const sel = currentShip ? currentShip.skins.indexOf(selectedSkin) : 0;
+    [...dots.querySelectorAll(".dot")].forEach((d, i) => d.classList.toggle("on", i === sel));
+    return;
+  }
+  if (dots.dataset.mode !== "loop") {
+    dots.dataset.mode = "loop";
+    dots.innerHTML = `<div class="dots-win"><div class="dots-track">${'<span class="dot"></span>'.repeat(7)}</div></div>`;
+    dots.querySelector(".dots-track").children[3].classList.add("on");
+  }
+}
+
+// Slide the dots one slot in the travel direction, same 0.65s easing as the
+// thumbnails: dir>0 (next) -> track moves left, dot 4 arrives at center;
+// dir<0 (prev) -> track moves right, dot 2 arrives. The arriving dot glows
+// (delayed slightly so it lights up as it lands); then the track snaps back
+// to the identical centered look.
+function slideDots(dir) {
+  const dots = $("skin-dots");
+  if (!dots) return;
+  buildDots();
+  // Short list: no sliding track — just move the lit dot (see buildDots).
+  if ($("skin-list")?.classList.contains("short-list")) return;
+  const track = dots.querySelector(".dots-track");
+  if (!track) return;
+  const ds = [...track.children];
+  // finish any in-flight slide instantly
+  clearTimeout(slideDots._t);
+  track.classList.add("no-anim");
+  track.style.transform = "translateX(-17px)";
+  ds.forEach((d, i) => d.classList.toggle("on", i === 3));
+  void track.offsetWidth;
+  track.classList.remove("no-anim");
+
+  const center = dir > 0 ? 4 : 2;
+  const to = dir > 0 ? -34 : 0;
+  ds.forEach((d, i) => d.classList.toggle("on", i === center));
+  requestAnimationFrame(() => { track.style.transform = `translateX(${to}px)`; });
+  slideDots._t = setTimeout(() => {
+    track.classList.add("no-anim");
+    track.style.transform = "translateX(-17px)";
+    ds.forEach((d, i) => d.classList.toggle("on", i === 3));
+    void track.offsetWidth;
+    track.classList.remove("no-anim");
+  }, 700);
+}
+
+// Center by VIRTUAL position: vpos can travel past the ends (through the
+// clones), so wraps slide one step instead of sweeping the whole strip.
+// `carouselSelIdx` is the virtual index; real skin = ((v % n) + n) % n.
+function applyCarouselOffset() {
+  const list = $("skin-list");
+  if (!list) return;
+  if (list.classList.contains("short-list")) {
+    // 1–2 skins: centered by CSS (justify-content: center), no offset math.
+    list.style.setProperty("--skin-offset", "0px");
+    return;
+  }
+  const firstReal = list.querySelector(".skin-item:not(.clone)");
+  const step = (firstReal?.offsetWidth || 104) + 8;
+  // Real skin i sits at strip position i + LEAD_CLONES; to put virtual
+  // position v in the center slot (2): offset = (2 - (v + LEAD)) * step.
+  list.style.setProperty("--skin-offset", `${-(carouselSelIdx + LEAD_CLONES - 2) * step}px`);
+}
+
+function centerSkinItem(el, smooth = true, wrap = true) {
+  const list = $("skin-list");
+  if (!list || !el) return;
+  const items = [...list.querySelectorAll(".skin-item:not(.clone)")];
+  const idx = items.indexOf(el);
+  if (idx < 0) return;
+  if (list.classList.contains("short-list")) {
+    // Short list: thumbs stay centered by CSS; just track the selection.
+    carouselSelIdx = idx;
+    applyCarouselOffset();
+    return;
+  }
+  const n = items.length;
+  let target = wrap ? nearestVirtual(idx) : idx;
+  // The loop strip only has LEAD_CLONES clones each side, so a virtual
+  // index outside [-1, n] would slide past them and show blank slots
+  // (happens when several wheel steps land before the normalize timer).
+  // Silently snap the CURRENT position to its identical real position
+  // (no transition), then recompute the one-step target from there.
+  if (wrap && (target < -1 || target > n)) {
+    const curNorm = ((carouselSelIdx % n) + n) % n;
+    list.classList.add("jump");
+    carouselSelIdx = curNorm;
+    applyCarouselOffset();
+    markCarouselEdges();
+    void list.offsetWidth; // commit the snapped position with transitions off
+    list.classList.remove("jump");
+    target = nearestVirtual(idx);
+  }
+  const norm = ((target % n) + n) % n;
+  // Slide smoothly to the (possibly virtual/clone) position — including
+  // through the wrap — then, once settled, jump to the identical real
+  // thumb (transition held off) so state stays bounded. Painting and
+  // strip change in the same frame sequence, so they stay in sync.
+  carouselSelIdx = target;
+  applyCarouselOffset();
+  if (target !== norm) {
+    clearTimeout(list._normT);
+    list._normT = setTimeout(() => {
+      // Only normalize if still on this virtual position (no newer move).
+      if (carouselSelIdx !== target) return;
+      carouselSelIdx = norm;
+      list.classList.add("jump");
+      applyCarouselOffset();
+      markCarouselEdges(); // re-mark window for the real (normalized) pos
+      void list.offsetWidth;
+      requestAnimationFrame(() => requestAnimationFrame(() => list.classList.remove("jump")));
+    }, 700);
+  }
+}
+
+// Nearest virtual position equivalent to real index `idx` (keeps motion
+// one step in the direction of travel instead of sweeping the strip).
+function nearestVirtual(idx) {
+  const list = $("skin-list");
+  const n = list ? list.querySelectorAll(".skin-item:not(.clone)").length : 0;
+  if (!n) return idx;
+  let v = idx;
+  while (v - carouselSelIdx > n / 2) v -= n;
+  while (carouselSelIdx - v > n / 2) v += n;
+  return v;
+}
+
+// Snap the strip so the currently selected skin sits in the center slot.
+function snapCarouselToSelected() {
+  const list = $("skin-list");
+  if (!list) return;
+  const sel = list.querySelector(".skin-item.selected");
+  if (sel) centerSkinItem(sel);
+}
+
+// Normalize virtual position back into [0, n) by jumping (no animation)
+// the strip by whole loops — visually identical, keeps numbers bounded.
+// MUST use the jump (transition:none) class: normalizing with the CSS
+// transition active would animate the strip across the whole loop.
+function normalizeCarouselVirtual() {
+  const list = $("skin-list");
+  if (!list) return;
+  const n = list.querySelectorAll(".skin-item:not(.clone)").length;
+  if (!n) return;
+  const norm = ((carouselSelIdx % n) + n) % n;
+  if (norm !== carouselSelIdx) {
+    carouselSelIdx = norm;
+    list.classList.add("jump");
+    applyCarouselOffset();
+    markCarouselEdges();
+    void list.offsetWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => list.classList.remove("jump")));
+  }
+}
+
 function fitSkinNames() {
   document.querySelectorAll(".skin-name").forEach((nameEl) => {
     const span = nameEl.querySelector("span");
@@ -621,8 +877,25 @@ function openDetail(ship, sourceImg) {
   showView("detail");
   $("stage-actions-panel")?.classList.add("hidden");
   $("voice-collapse")?.classList.remove("open");
+  // Reset strip position first (previous ship's offset must not persist),
+  // then build + center the equipped skin instantly.
+  const skinListEl0 = $("skin-list");
+  carouselSelIdx = ship.skins.indexOf(selectedSkin);
+  if (skinListEl0) skinListEl0.style.setProperty("--skin-offset", "0px");
   renderDetail();
   flipInSkins();
+  // Start with the equipped (selected) skin centered below the painting.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const list = $("skin-list");
+    if (list) list.classList.add("jump");
+    snapCarouselToSelected();
+    markCarouselEdges();
+    setTimeout(() => {
+      snapCarouselToSelected();
+      markCarouselEdges();
+      if (list) requestAnimationFrame(() => list.classList.remove("jump"));
+    }, 300);
+  }));
   if (sourceRect && sourceRect.width) {
     const skin = selectedSkin;
     const paintingSrc = downloadedShips.has(ship.id) && serverBase
@@ -632,6 +905,51 @@ function openDetail(ship, sourceImg) {
   }
 }
 
+// ---- Skin thumbnail cache ----------------------------------------------
+// renderDetail() rebuilds the carousel on every skin change; without a
+// cache each rebuild re-created <img loading="lazy"> nodes and had to
+// re-fetch/decode the thumbnails (slow when scrolling fast). Preload all
+// of a ship's thumbs once into decoded Image objects and reuse the URL.
+const thumbCacheByShip = new Map(); // shipId -> Map(skinId -> {done, src, subs})
+
+function shipThumbCache(ship) {
+  let cache = thumbCacheByShip.get(ship.id);
+  if (!cache) { cache = new Map(); thumbCacheByShip.set(ship.id, cache); }
+  return cache;
+}
+
+function ensureShipThumbs(ship) {
+  const cache = shipThumbCache(ship);
+  for (const skin of ship.skins) {
+    if (cache.has(skin.id)) continue;
+    const entry = { done: false, src: null, subs: [] };
+    cache.set(skin.id, entry);
+    const urls = downloadedShips.has(ship.id)
+      ? [localUrl(`ship_data/${skin.id}/shipyard.png`), ...skin.shipyardUrls, skin.iconUrl].filter(Boolean)
+      : [...skin.shipyardUrls, skin.iconUrl];
+    let i = 0;
+    const tryNext = () => {
+      if (i >= urls.length) return;
+      const url = urls[i++];
+      const im = new Image();
+      im.onload = () => {
+        entry.src = url; entry.done = true;
+        for (const fn of entry.subs) { try { fn(url); } catch {} }
+        entry.subs = [];
+      };
+      im.onerror = tryNext;
+      im.src = url;
+    };
+    tryNext();
+  }
+  // keep only the ~12 most recently viewed ships in memory
+  while (thumbCacheByShip.size > 12) {
+    const oldest = thumbCacheByShip.keys().next().value;
+    thumbCacheByShip.delete(oldest);
+  }
+  return cache;
+}
+
 function renderDetail() {
   const ship = currentShip;
   $("detail-title").textContent = ship.name;
@@ -639,9 +957,9 @@ function renderDetail() {
   $("detail-fav").classList.toggle("active", favorites.has(ship.id));
 
   const painting = $("detail-painting");
-  // Strip leftover slide classes: Chromium replays them when the detail
-  // view is re-shown, overriding flight hiding (double-image bug).
-  painting.classList.remove("slide-in-right", "slide-in-left", "painting-enter");
+  // NOTE: do not strip slide classes here — selectSkinByIndex adds them
+  // right after renderDetail() on the same element, and stripping here
+  // (on later renders) cancels the in-flight slide.
   setImgWithFallback(painting, `ship_data/${selectedSkin.id}/painting.png`, selectedSkin.paintingUrl);
   setSkinBackground(ship, selectedSkin, $("detail-bg"));
 
@@ -650,32 +968,19 @@ function renderDetail() {
   const skinList = $("skin-list");
   skinList.classList.remove("flip-in", "flip-out");
   skinList.innerHTML = "";
+  const thumbCache = ensureShipThumbs(ship);
   for (const skin of ship.skins) {
     const el = document.createElement("div");
     el.className = "skin-item" +
       (skin.id === selectedSkin.id ? " selected" : "") +
       (skin.id === ship.equippedSkinId ? " equipped" : "");
-    el.innerHTML = `<img alt="" loading="lazy"><div class="skin-name"><span>${escapeHtml(skin.name)}</span></div>`;
-    el.title = skin.name;
+    // L2D badge: quick way to see which skins have a Live2D model.
+    const hasL2d = !!getModelIdForSkin(skin);
+    el.innerHTML = `<img alt="">${hasL2d ? '<span class="l2d-badge">L2D</span>' : ""}<div class="skin-name"><span>${escapeHtml(skin.name)}</span></div>`;
+    el.title = hasL2d ? `${skin.name} · Live2D` : skin.name;
     const img = el.querySelector("img");
-    if (downloadedShips.has(ship.id)) {
-      setImgWithFallback(img, `ship_data/${skin.id}/shipyard.png`, [...skin.shipyardUrls, skin.iconUrl]);
-    } else {
-      chainImage(img, [...skin.shipyardUrls, skin.iconUrl]);
-    }
-    el.addEventListener("click", () => {
-      const prevIdx = ship.skins.indexOf(selectedSkin);
-      const idx = ship.skins.indexOf(skin);
-      el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-      selectedSkin = skin;
-      renderDetail();
-      if (idx !== prevIdx) {
-        const painting = $("detail-painting");
-        painting.classList.remove("slide-in-right", "slide-in-left");
-        void painting.offsetWidth;
-        painting.classList.add(idx > prevIdx ? "slide-in-right" : "slide-in-left");
-      }
-    });
+    applyThumbTo(img, skin, ship, thumbCache);
+    // Click (delegated below, incl. clones) selects this skin.
     el.addEventListener("dblclick", () => equipSkin(skin));
     skinList.appendChild(el);
   }
@@ -701,7 +1006,8 @@ function renderDetail() {
   $("inspect-l2d-btn").textContent = modelId ? `▶ LIVE2D (${modelId})` : "▶ LIVE2D";
 
   renderVoicelines();
-  requestAnimationFrame(fitSkinNames);
+  buildLoopClones();
+  requestAnimationFrame(() => { fitSkinNames(); markCarouselEdges(); });
 }
 
 function equipSkin(skin) {
@@ -859,6 +1165,7 @@ async function downloadShipData() {
     }
   }
   downloadedShips.add(ship.id);
+  thumbCacheByShip.delete(ship.id); // local files now take priority
   store.set("downloaded_ship_ids", [...downloadedShips]);
   status.textContent = "Ship data downloaded successfully!";
   toast("Ship data downloaded");
@@ -878,6 +1185,7 @@ async function deleteShipData() {
   rels.push(`ship_data/${ship.id}`);
   await invoke("delete_paths", { rels });
   downloadedShips.delete(ship.id);
+  thumbCacheByShip.delete(ship.id); // remote thumbs again
   store.set("downloaded_ship_ids", [...downloadedShips]);
   voiceTextsCache.delete(ship.id);
   $("download-status").textContent = "Data deleted.";
@@ -1351,6 +1659,172 @@ function wireEvents() {
     void btn.offsetWidth;
     btn.classList.add("fav-pop");
   });
+  // Skin carousel input: wheel steps the selection one skin at a time;
+  // drag previews the shift, then steps by whole items on release.
+  const skinListEl = $("skin-list");
+  if (skinListEl) {
+    const curShift = () => {
+      const v = parseFloat(getComputedStyle(skinListEl).getPropertyValue("--skin-offset"));
+      return Number.isFinite(v) ? v : 0;
+    };
+    const clampShift = (v) => {
+      const items = skinListEl.querySelectorAll(".skin-item:not(.clone)").length;
+      const step = 112; // 104 item + 8 gap
+      // With 3 leading clones the offset spans from +1 step (wrap-left)
+      // to -(n+1) steps (wrap-right).
+      const min = -(Math.max(items, 1) + 1) * step;
+      return Math.max(min, Math.min(step, v));
+    };
+    // Single selection path: update selectedSkin, then position the strip.
+    // Single-step moves (±1) slide smoothly with the painting. Multi-slot
+    // jumps snap the strip instantly (no sweeping through every thumb);
+    // only the painting slides.
+    const selectSkinByIndex = (targetIdx, dirHint) => {
+      if (!currentShip) return;
+      const n = currentShip.skins.length;
+      const prevIdx = currentShip.skins.indexOf(selectedSkin);
+      const next = ((targetIdx % n) + n) % n;
+      if (next === prevIdx) return;
+      let dir = dirHint;
+      if (!dir) {
+        const fwd = (next - prevIdx + n) % n;
+        const back = n - fwd;
+        dir = fwd <= back ? 1 : -1;
+      }
+      const dist = Math.min((next - prevIdx + n) % n, (prevIdx - next + n) % n);
+      const multi = dist > 1;
+      selectedSkin = currentShip.skins[next];
+      renderDetail();
+      // ONE path for every move (uniform): strip + painting start together
+      // in the same frame. Adjacent/wrap (±1) slides smoothly; farther
+      // jumps land the strip instantly (painting still slides/syncs).
+      requestAnimationFrame(() => {
+        const fresh = skinListEl.querySelectorAll(".skin-item:not(.clone)")[next];
+        if (multi) {
+          skinListEl.classList.add("jump");
+          centerSkinItem(fresh, true, false); // snap straight to the real slot
+          markCarouselEdges();
+          void skinListEl.offsetWidth;
+          clearTimeout(skinListEl._jumpT);
+          skinListEl._jumpT = setTimeout(() => skinListEl.classList.remove("jump"), 600);
+        } else {
+          centerSkinItem(fresh);
+          markCarouselEdges();
+        }
+        slideDots(dir);
+        const painting = $("detail-painting");
+        // Cancel any in-flight slide first so rapid steps can't stack
+        // animations (which left the painting stuck at opacity 0).
+        for (const a of painting.getAnimations()) {
+          if (a.animationName?.includes("slide-in")) a.cancel();
+        }
+        painting.classList.remove("slide-in-right", "slide-in-left");
+        painting.style.opacity = "";
+        painting.style.visibility = "";
+        void painting.offsetWidth;
+        painting.classList.add(dir > 0 ? "slide-in-right" : "slide-in-left");
+        painting.addEventListener("animationend", () => {
+          painting.classList.remove("slide-in-right", "slide-in-left");
+        }, { once: true });
+      });
+    };
+    const stepSelection = (dir) => {
+      if (!currentShip) return;
+      const idx = currentShip.skins.indexOf(selectedSkin);
+      selectSkinByIndex(idx + dir, dir);
+    };
+    // Wheel/drag steps advance one skin from the CURRENT selection so
+    // rapid ticks (faster than a rAF) each move exactly one step.
+    const stepVirtual = (dir) => {
+      if (!currentShip) return;
+      const n = currentShip.skins.length;
+      const cur = currentShip.skins.indexOf(selectedSkin);
+      const nextReal = ((cur + dir) % n + n) % n;
+      selectSkinByIndex(nextReal, dir);
+    };
+    let drag = null;
+    skinListEl.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      drag = { x: e.clientX, shift: curShift(), moved: false, item: e.target.closest?.(".skin-item") || null };
+      skinListEl._downItem = drag.item;
+      skinListEl._downXY = { x: e.clientX, y: e.clientY };
+      skinListEl.classList.add("dragging", "drag-shift");
+      try { skinListEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    skinListEl.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 4) drag.moved = true;
+      const v = clampShift(drag.shift + dx);
+      skinListEl.style.setProperty("--skin-offset", `${v}px`);
+    });
+    const endDrag = () => {
+      if (drag?.moved) {
+        skinListEl._justDragged = true;
+        setTimeout(() => { skinListEl._justDragged = false; }, 120);
+        skinListEl.classList.remove("drag-shift");
+        const steps = Math.round((drag.shift - curShift()) / 112);
+        if (steps !== 0) stepVirtual(steps > 0 ? 1 : -1);
+        else snapCarouselToSelected();
+        // (centerSkinItem schedules the virtual→real normalize itself.)
+      }
+      drag = null;
+      skinListEl.classList.remove("dragging", "drag-shift");
+    };
+    skinListEl.addEventListener("pointerup", endDrag);
+    skinListEl.addEventListener("pointercancel", endDrag);
+    skinListEl.addEventListener("click", (e) => {
+      if (skinListEl._justDragged) { e.stopPropagation(); e.preventDefault(); skinListEl._justDragged = false; return; }
+      let item = e.target?.closest?.(".skin-item") || null;
+      if (!item) {
+        // Pointer capture retargets clicks to the list; resolve by the
+        // press coordinates recorded on pointerdown.
+        const d = skinListEl._downItem;
+        if (d && d.isConnected) item = d;
+        else if (skinListEl._downXY) {
+          const hit = document.elementFromPoint(skinListEl._downXY.x, skinListEl._downXY.y);
+          item = hit?.closest?.(".skin-item") || null;
+        }
+      }
+      skinListEl._downItem = null;
+      skinListEl._downXY = null;
+      if (!item || !currentShip) return;
+      const reals = [...skinListEl.querySelectorAll(".skin-item:not(.clone)")];
+      let idx = reals.indexOf(item);
+      if (idx < 0) {
+        // Clone click: identify the real skin by the thumb's name text
+        // (robust regardless of clone insertion order).
+        const nm = item.querySelector(".skin-name")?.textContent?.trim();
+        idx = currentShip.skins.findIndex((s) => s.name === nm);
+        if (idx < 0) return;
+      }
+      selectSkinByIndex(idx);
+    }, true);
+    let wheelAcc = 0;
+    const onDetailWheel = (e) => {
+      // Voiceline list keeps its own vertical scroll.
+      if (e.target.closest("#voiceline-list")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      wheelAcc += d;
+      if (Math.abs(wheelAcc) >= 40) {
+        stepVirtual(wheelAcc > 0 ? 1 : -1);
+        wheelAcc = 0;
+        // (centerSkinItem schedules the virtual→real normalize itself.)
+      }
+      clearTimeout(skinListEl._wheelT);
+      skinListEl._wheelT = setTimeout(() => { wheelAcc = 0; }, 180);
+    };
+    // Wheel ANYWHERE on the detail page steps the skin carousel.
+    // Capture phase + dedupe: a wheel over the strip bubbles through both
+    // listeners, which must only step once.
+    const detailBodyEl = document.querySelector(".detail-body");
+    if (detailBodyEl && !detailBodyEl._wheelWired) {
+      detailBodyEl._wheelWired = true;
+      detailBodyEl.addEventListener("wheel", onDetailWheel, { passive: false, capture: true });
+    }
+  }
   $("stage-actions-toggle")?.addEventListener("click", () => $("stage-actions-panel")?.classList.toggle("hidden"));
   $("voice-toggle")?.addEventListener("click", () => $("voice-collapse")?.classList.toggle("open"));
   $("download-btn").addEventListener("click", downloadShipData);

@@ -166,27 +166,45 @@ body {
 .inspect-img.dragging { cursor: grabbing; }
 .page-bg {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; opacity: 0.30; filter: brightness(0.62) saturate(0.95);
+  object-fit: cover; opacity: 1;
   z-index: 0; pointer-events: none;
 }
-/* Per-skin L2D backgrounds are full scenes: show them brighter, like the
-   dedicated background image layer. Rarity-letter fallbacks keep the
-   dimmer treatment above via the inline class swap in setSkinBackground. */
-.page-bg.skin-bg { opacity: 0.55; filter: brightness(0.75) saturate(1); }
+/* Readability scrim above the (now full-brightness) background, below the
+   painting/UI: a soft dark gradient so text stays legible without
+   dimming the artwork itself. Matches card brightness. */
+.page-bg.skin-bg { opacity: 1; }
+#detail-view::after, #inspect-view::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.18) 100%);
+}
 #detail-view .topbar, #detail-view .detail-body { position: relative; z-index: 1; }
+/* Wallpaper covers the whole page including behind the top bar. */
+#detail-view .topbar, #inspect-view .topbar {
+  background: transparent; border-bottom-color: transparent;
+}
+/* Topbar floats OVER the stage so the painting can fill right up to the
+   top edge of the window (behind the back/title/heart row). */
+#detail-view .topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
+#detail-view .detail-body { padding-top: 0; }
+#detail-bg, #inspect-bg { z-index: 0; }
 .flip-clone {
   position: fixed; z-index: 100; pointer-events: none;
   border-radius: 3px; margin: 0;
 }
+/* Opacity stays 1 throughout: fading the painting from 0 made the whole
+   page look transparent mid-transition. Only the small slide animates. */
 @keyframes slide-in-right {
-  from { transform: translateX(48px); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+  from { transform: translateX(20px); }
+  to { transform: translateX(0); }
 }
 @keyframes slide-in-left {
-  from { transform: translateX(-48px); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+  from { transform: translateX(-20px); }
+  to { transform: translateX(0); }
 }
-#detail-painting.slide-in-right { animation: slide-in-right 0.35s cubic-bezier(0.22, 0.61, 0.36, 1); }
+/* Synced with the carousel strip: same duration + easing (a bit slower
+   so the left/right slide is noticeable but not sluggish). */
+#detail-painting.slide-in-right, #detail-painting.slide-in-left { animation-fill-mode: both; }
+#detail-painting.slide-in-right { animation: slide-in-right 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
 @keyframes painting-enter {
   from { opacity: 0; transform: scale(0.94) translateY(10px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
@@ -203,7 +221,7 @@ body {
   opacity: 0.16;
 }
 #dock-view .topbar, #dock-view .status-line, #dock-view .grid { position: relative; z-index: 1; }
-#detail-painting.slide-in-left { animation: slide-in-left 0.35s cubic-bezier(0.22, 0.61, 0.36, 1); }
+#detail-painting.slide-in-left { animation: slide-in-left 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
 .settings-sub { color: var(--cyan); font-size: 12px; letter-spacing: 2px; }
 .center-msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -235,11 +253,14 @@ body {
 .detail-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .detail-stage {
   flex: 1; min-height: 0; position: relative;
-  display: flex; align-items: flex-end; justify-content: center; padding: 8px 12px 0;
+  /* small top gap so the painting sits just below the window edge,
+     clear of the floating back/title/favorite row */
+  display: flex; align-items: flex-end; justify-content: center; padding: 28px 12px 0;
 }
 .detail-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 #detail-meta { display: none; }
-.stage-actions { position: absolute; right: 14px; top: 10px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; }
+/* Below the floating topbar row (fav icon sits at top 10–54) so it never overlaps. */
+.stage-actions { position: absolute; right: 14px; top: 62px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; }
 .tool-btn {
   width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
   background: rgba(0,0,0,0.55); border: 1.5px solid var(--cyan-dim); color: var(--cyan);
@@ -252,29 +273,94 @@ body {
 }
 .stage-panel .action-btn, .stage-panel .equip-btn { width: 100%; }
 .detail-voice { padding: 2px 18px 0; }
-.voice-head { display: flex; align-items: center; justify-content: space-between; color: var(--cyan); font-size: 13px; letter-spacing: 2px; font-weight: 700; }
-.detail-carousel { padding: 8px 12px 12px; flex: 0 0 auto; }
+.voice-head { display: flex; align-items: center; justify-content: flex-end; }
+.detail-carousel { padding: 4px 0 12px; flex: 0 0 auto; width: 100%; }
+/* Dots work like the thumbnails: a 7-dot track clipped to a 5-dot window
+   (76px = 5*8 + 4*9). The track slides one dot-slot (17px) in the travel
+   direction with the same 0.65s easing as the strip; the dot that lands in
+   the center lights up, then the track snaps back (identical look). */
+.skin-dots { display: flex; justify-content: center; height: 14px; align-items: center; margin-bottom: 2px; }
+.skin-dots .dots-win { width: 76px; height: 14px; overflow: hidden; }
+.skin-dots .dots-track {
+  display: flex; gap: 9px; align-items: center; height: 14px;
+  transform: translateX(-17px); /* 1 leading dot hidden (window shows 1..5) */
+  transition: transform 0.65s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: transform;
+}
+.skin-dots .dots-track.no-anim, .skin-dots .dots-track.no-anim .dot { transition: none; }
+.skin-dots .dot {
+  width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%;
+  background: rgba(255,255,255,0.35);
+  /* glow slightly delayed so it lights up as the dot reaches the center */
+  transition: background 0.28s ease 0.22s, box-shadow 0.28s ease 0.22s, transform 0.28s ease 0.22s;
+}
+.skin-dots .dot.on {
+  background: var(--cyan); transform: scale(1.3);
+  box-shadow: 0 0 8px 1px rgba(34, 211, 238, 0.85);
+}
+/* Track width = exactly 5 thumbs + 4 gaps (set in JS to match item size),
+   centered in the page; hidden neighbors extend beyond via overflow. */
 .detail-carousel .skin-list {
-  display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px;
-  scrollbar-width: thin; scrollbar-color: #2b6f8f transparent;
+  display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden;
+  width: 552px; max-width: calc(100vw - 24px); margin: 0 auto; padding: 2px 0 6px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain; overscroll-behavior-y: none;
+  cursor: grab; touch-action: pan-y;
+  /* Transform-centered carousel: JS sets --skin-offset to shift the strip
+     so the selected item lands at the center slot (immune to the flip-in
+     animation transforms that break scroll-based centering). */
+  --skin-offset: 0px;
 }
-.detail-carousel .skin-list::-webkit-scrollbar { height: 10px; }
-.detail-carousel .skin-list::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 5px; }
-.detail-carousel .skin-list::-webkit-scrollbar-thumb {
-  background: linear-gradient(90deg, #2b6f8f, #1d4b63);
-  border-radius: 5px; border: 2px solid transparent; background-clip: padding-box;
+.detail-carousel .skin-list > .skin-item {
+  transform: translateX(var(--skin-offset));
+  /* only the slide animates — opacity snaps so thumbs never fade through
+     a washed-out state during a move */
+  transition: transform 0.65s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
-.detail-carousel .skin-list::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(90deg, #38b6d8, #2b6f8f);
-  border: 2px solid transparent; background-clip: padding-box;
+/* Ships with 1–2 skins: no loop clones, thumbs simply centered. */
+.detail-carousel .skin-list.short-list { justify-content: center; }
+.detail-carousel .skin-list.short-list > .skin-item { transform: none; }
+/* Short-list dots: one per skin, centered. */
+.skin-dots .dots-short { display: flex; gap: 9px; align-items: center; height: 14px; }
+.detail-carousel .skin-list.drag-shift > .skin-item,
+.detail-carousel .skin-list.jump > .skin-item { transition: none; }
+.detail-carousel .skin-list::-webkit-scrollbar { display: none; }
+.detail-carousel .skin-list.dragging { cursor: grabbing; scroll-behavior: auto; }
+/* Endless loop: cloned thumbs wrap around both ends, so there are no
+   blank/black boxes. All thumbs laid out; only the 5 in the window are
+   shown at full opacity — edge slots (±2) fade to 0.55. */
+.detail-carousel .skin-item { flex: 0 0 104px; visibility: visible; opacity: 1; pointer-events: none; }
+.detail-carousel .skin-item.in-window { opacity: 1; pointer-events: auto; }
+.detail-carousel .skin-item.edge-slot { opacity: 1; }
+/* Clones stay clickable so the wrapped edge thumbs select their skin. */
+/* Outer thumbs fade 90% -> 50% across their width (leftmost: dim at the
+   left edge recovering inward; rightmost mirrored). */
+.detail-carousel .skin-item.edge-left {
+  -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.90) 100%);
+  mask-image: linear-gradient(90deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.90) 100%);
 }
-.detail-carousel .skin-item { flex: 0 0 104px; }
+.detail-carousel .skin-item.edge-right {
+  -webkit-mask-image: linear-gradient(270deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.90) 100%);
+  mask-image: linear-gradient(270deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.90) 100%);
+}
 .detail-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
+/* Glass pill back button with a crisp arrow + BACK label (preview option A). */
 .back-btn {
-  width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto;
-  background: rgba(0,0,0,0.55); border: 2px solid var(--cyan); color: var(--cyan);
-  font-size: 20px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 16px 0 10px;
+  border-radius: 999px; flex: 0 0 auto; cursor: pointer;
+  border: 1.5px solid rgba(34, 211, 238, 0.75);
+  background: linear-gradient(180deg, rgba(16, 22, 44, 0.82), rgba(8, 12, 26, 0.88));
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #eafcff; font-size: 12px; font-weight: 800; letter-spacing: 2px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.12s ease, background 0.2s ease;
 }
+.back-btn svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.back-btn:hover {
+  border-color: var(--cyan);
+  background: linear-gradient(180deg, rgba(22, 34, 62, 0.9), rgba(10, 16, 34, 0.92));
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.back-btn:active { transform: scale(0.96); }
 .meta-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .meta-chip {
   padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 700;
@@ -304,8 +390,17 @@ body {
 .skin-item {
   border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer;
   background: #000; position: relative; display: flex; flex-direction: column;
+  transition: opacity 0.3s ease;
 }
-.skin-item img { width: 100%; height: 92px; object-fit: cover; display: block; flex: 0 0 auto; }
+/* Carousel: thumbs outside the 5-slot window are clipped by the track
+   (overflow hidden), so they must stay full-opacity — dimming them made
+   the strip look transparent while a slide exposed the neighbouring
+   thumb at the track edge. Edge softening comes from the mask-image
+   gradients on .edge-left/.edge-right only. */
+.detail-carousel .skin-item.near-edge { opacity: 1; }
+.skin-item.selected { z-index: 1; }
+.skin-item img { width: 100%; height: 92px; object-fit: cover; display: block; flex: 0 0 auto; -webkit-user-drag: none; pointer-events: none; }
+.detail-carousel .skin-item .skin-name { pointer-events: none; }
 .skin-item .skin-name {
   /* Single-line label below the thumbnail, centered like the original. */
   flex: 1; display: flex; align-items: center; justify-content: center;
@@ -359,9 +454,17 @@ body {
 .voice-collapse > .voiceline-list { min-height: 0; overflow: hidden; }
 .skin-item.selected { border-color: var(--cyan); }
 .skin-item.equipped::after {
-  content: "EQUIPPED"; position: absolute; top: 4px; left: 4px;
-  background: var(--cyan); color: #001018; font-size: 9px; font-weight: 800;
-  padding: 2px 6px; border-radius: 3px;
+  content: "E"; position: absolute; top: 4px; left: 4px;
+  background: var(--cyan); color: #001018; font-size: 10px; font-weight: 800;
+  width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 3px;
+}
+/* Live2D badge on skin thumbnails that have a Live2D model. */
+.skin-item .l2d-badge {
+  position: absolute; top: 4px; right: 4px; pointer-events: none;
+  background: rgba(8, 14, 30, 0.82); color: #7dd3fc;
+  border: 1px solid rgba(34, 211, 238, 0.75); border-radius: 3px;
+  font-size: 8.5px; font-weight: 800; letter-spacing: 0.5px; line-height: 1;
+  padding: 3px 4px; text-shadow: 0 0 6px rgba(34, 211, 238, 0.6);
 }
 .voiceline-list { display: flex; flex-direction: column; gap: 6px; padding-bottom: 16px; }
 .voice-row {
